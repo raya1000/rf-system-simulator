@@ -6,8 +6,14 @@ voltage on the net is
 
     v(t) = Re{ sum_k x_k(t) * exp(j 2 pi fc_k t) }
 
-with ``x`` in volts peak. A component at ``fc = 0`` holds a real baseband
-signal (its real part is used). Power is referred to the net impedance ``z0``.
+with ``x`` in volts peak and ``t`` measured from the start of the run. Power
+is referred to the net impedance ``z0``.
+
+Carriers closer together than ``MERGE_FRACTION * fs`` share one envelope: the
+newcomer is frequency-shifted onto the existing carrier. Everything below
+``MERGE_FRACTION * fs`` lives in the baseband component at ``fc = 0``, whose
+real part is the signal. Because closely spaced tones share an envelope,
+in-band intermodulation between them comes out of the envelope math directly.
 """
 
 from __future__ import annotations
@@ -18,11 +24,12 @@ import numpy as np
 
 from .units import KT0, watts_to_dbm
 
-FREQ_RESOLUTION = 1e-3  # Hz; carriers closer than this are merged
+FREQ_RESOLUTION = 1e-3  # Hz; carrier keys are rounded to this
+MERGE_FRACTION = 0.4  # carriers within this fraction of fs share an envelope
 
 
-def _key(fc: float) -> float:
-    return round(abs(fc) / FREQ_RESOLUTION) * FREQ_RESOLUTION
+def _round(fc: float) -> float:
+    return round(fc / FREQ_RESOLUTION) * FREQ_RESOLUTION
 
 
 @dataclass
@@ -30,23 +37,45 @@ class Signal:
     fs: float
     n: int
     z0: float = 50.0
+    t0: float = 0.0  # start time of this record or frame, s
     comps: dict[float, np.ndarray] = field(default_factory=dict)
 
     @property
     def t(self) -> np.ndarray:
-        return np.arange(self.n) / self.fs
+        return self.t0 + np.arange(self.n) / self.fs
+
+    @property
+    def merge_span(self) -> float:
+        return MERGE_FRACTION * self.fs
 
     def empty_like(self) -> "Signal":
-        return Signal(self.fs, self.n, self.z0)
+        return Signal(self.fs, self.n, self.z0, self.t0)
 
-    def add(self, fc: float, x: np.ndarray | complex) -> None:
-        """Add an envelope at carrier ``fc`` (merged with any existing one)."""
+    def key_for(self, fc: float) -> float:
+        """Carrier key that a component at ``fc`` (>= 0) lands on."""
+        fc = abs(fc)
+        span = self.merge_span
+        if fc < span:
+            return 0.0
+        best = None
+        for k in self.comps:
+            if k > 0 and abs(k - fc) < span and (best is None or abs(k - fc) < abs(best - fc)):
+                best = k
+        return best if best is not None else _round(fc)
+
+    def add(self, fc: float, x: np.ndarray | complex) -> float:
+        """Add envelope ``x`` at carrier ``fc`` >= 0. Returns the key used."""
+        if fc < 0:
+            raise ValueError("add() takes fc >= 0; conjugate the envelope for negative frequencies")
         x = np.broadcast_to(np.asarray(x, dtype=complex), (self.n,)).copy()
-        k = _key(fc)
+        k = self.key_for(fc)
+        if abs(fc - k) > FREQ_RESOLUTION:
+            x = x * np.exp(2j * np.pi * (fc - k) * self.t)
         if k in self.comps:
             self.comps[k] = self.comps[k] + x
         else:
             self.comps[k] = x
+        return k
 
     def merge(self, other: "Signal", gain: complex = 1.0) -> None:
         for fc, x in other.comps.items():
@@ -58,10 +87,12 @@ class Signal:
         return out
 
     def power_w(self, fc: float) -> float:
-        x = self.comps.get(_key(fc))
+        """Total power of the carrier group that ``fc`` belongs to."""
+        k = self.key_for(fc)
+        x = self.comps.get(k)
         if x is None:
             return 0.0
-        if _key(fc) == 0.0:
+        if k == 0.0:
             return float(np.mean(x.real**2) / self.z0)
         return float(np.mean(np.abs(x) ** 2) / (2.0 * self.z0))
 
@@ -78,8 +109,9 @@ class Signal:
         return rows[0][0] if rows else None
 
     def passband(self, t: np.ndarray) -> np.ndarray:
-        """Rebuild the real RF voltage at times ``t`` (envelopes held per sample)."""
-        idx = np.clip(np.floor(np.asarray(t) * self.fs).astype(int), 0, self.n - 1)
+        """Rebuild the real RF voltage at absolute times ``t`` (envelopes held per sample)."""
+        t = np.asarray(t, dtype=float)
+        idx = np.clip(np.floor((t - self.t0) * self.fs).astype(int), 0, self.n - 1)
         v = np.zeros(len(idx))
         for fc, x in self.comps.items():
             v += np.real(x[idx] * np.exp(2j * np.pi * fc * t))
@@ -88,7 +120,7 @@ class Signal:
 
 def thermal_noise(n: int, power_w: float, z0: float, rng: np.random.Generator) -> np.ndarray:
     """Complex Gaussian envelope noise carrying ``power_w`` watts into ``z0``."""
-    sigma = np.sqrt(2.0 * z0 * power_w / 2.0)
+    sigma = np.sqrt(z0 * power_w)
     return sigma * (rng.standard_normal(n) + 1j * rng.standard_normal(n))
 
 

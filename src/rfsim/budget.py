@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 from .blocks import IN, LO
 from .engine import Result
+from .units import KT0
 
 
 @dataclass
@@ -28,6 +29,16 @@ class Stage:
     cum_gain_db: float
     cum_nf_db: float
     cum_iip3_dbm: float
+
+    @property
+    def noise_dbm_hz(self) -> float:
+        """Output noise density with a kT0 source: -174 dBm/Hz + cumulative NF + gain."""
+        return 10 * math.log10(KT0) + 30 + self.cum_nf_db + self.cum_gain_db
+
+    @property
+    def snr_db_hz(self) -> float:
+        """Signal to noise in a 1 Hz bandwidth (subtract 10 log10(B) for bandwidth B)."""
+        return self.p_out_dbm - self.noise_dbm_hz
 
 
 def _path_to(result: Result, net: str) -> list[tuple[str, str, str]]:
@@ -109,9 +120,10 @@ def cascade(result: Result, output_net: str | None = None) -> list[Stage]:
 
 def format_cascade(stages: list[Stage]) -> str:
     head = f"{'Stage':<6} {'f out MHz':>12} {'Pout dBm':>9} {'Gain dB':>8} {'NF dB':>7} {'IIP3 dBm':>9} " \
-           f"{'Cum G':>7} {'Cum NF':>7} {'Cum IIP3':>9}"
+           f"{'Cum G':>7} {'Cum NF':>7} {'Cum IIP3':>9} {'N dBm/Hz':>9} {'SNR 1Hz':>8}"
     rows = [head]
     for s in stages:
         rows.append(f"{s.refdes:<6} {s.f_out / 1e6:12.6f} {s.p_out_dbm:9.2f} {s.gain_db:8.2f} {s.nf_db:7.2f} "
-                    f"{s.iip3_dbm:9.2f} {s.cum_gain_db:7.2f} {s.cum_nf_db:7.2f} {s.cum_iip3_dbm:9.2f}")
+                    f"{s.iip3_dbm:9.2f} {s.cum_gain_db:7.2f} {s.cum_nf_db:7.2f} {s.cum_iip3_dbm:9.2f} "
+                    f"{s.noise_dbm_hz:9.2f} {s.snr_db_hz:8.2f}")
     return "\n".join(rows)

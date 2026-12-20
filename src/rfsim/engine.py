@@ -5,6 +5,8 @@ from __future__ import annotations
 import shlex
 from dataclasses import dataclass, field
 
+import numpy as np
+
 from .blocks import IN, LO, OUT, REGISTRY, Block, Settings
 from .netlist import Netlist
 from .signal import Signal
@@ -64,6 +66,12 @@ def settings_from(netlist: Netlist, **overrides) -> Settings:
         s.noise = opts["noise"].lower() not in ("0", "off", "false", "no")
     if "seed" in opts:
         s.seed = int(parse_value(opts["seed"]))
+    if "frame" in opts:
+        s.frame = int(parse_value(opts["frame"]))
+    if "fmax" in opts:
+        s.fmax = parse_value(opts["fmax"])
+    if "floor" in opts:
+        s.floor_dbm = parse_value(opts["floor"])
     for k, v in overrides.items():
         if v is not None:
             setattr(s, k, v)
@@ -126,13 +134,24 @@ class Result:
     settings: Settings
     nets: dict[str, Signal]
     warnings: list[str]
+    notes: list[str] = field(default_factory=list)
 
     def signal(self, net: str) -> Signal:
         return self.nets[net]
 
+    def tone_dbm(self, net: str, f: float, start: float = 0.0) -> float:
+        """Power of a single spectral line at absolute frequency ``f`` (flat-top window).
+
+        ``start`` skips the first part of the record, for example a filter's settling time.
+        """
+        from .plots import tone_power_dbm
+
+        return tone_power_dbm(self.nets[net], f, start)
+
     def report(self, min_dbm: float = -200.0) -> str:
         lines = [f"Envelope fs = {self.settings.fs:g} Hz, {self.settings.n} samples, "
                  f"noise {'on' if self.settings.noise else 'off'}"]
+        lines += self.notes
         for net in self.graph.nets_in_order():
             lines.append(self.graph.net_label(net))
             for fc, p in self.nets[net].table():
@@ -143,19 +162,78 @@ class Result:
         return "\n".join(lines)
 
 
+def plan(graph: Graph, settings: Settings) -> list[str]:
+    """Frequency planner: choose the carrier span and check the sample rate.
+
+    Without an explicit ``fmax`` the span covers every source frequency
+    multiplied by the largest harmonic any block can create, summed along the
+    longest chain of frequency-changing blocks, plus a margin of one envelope
+    bandwidth. Products above it are dropped as they are created.
+    """
+    notes: list[str] = []
+    src_f = []
+    for blk in graph.blocks.values():
+        if hasattr(blk, "frequencies"):
+            src_f.extend(blk.frequencies())
+    f_top = max(src_f, default=0.0)
+    if not settings.fmax:
+        mult = 1
+        for blk in graph.blocks.values():
+            mult = max(mult, blk.max_harmonic())
+        n_mixers = sum(1 for b in graph.blocks.values() if b.type_name == "mixer")
+        settings.fmax = f_top * (mult + n_mixers + 1) + settings.fs
+        notes.append(f"planner: carriers above {settings.fmax / 1e6:g} MHz are dropped")
+    close = sorted(set(src_f))
+    for a, b in zip(close, close[1:]):
+        if 0 < b - a < 0.4 * settings.fs:
+            notes.append(f"planner: sources at {a:g} Hz and {b:g} Hz share one envelope "
+                         f"(closer than 0.4 fs = {0.4 * settings.fs:g} Hz)")
+    if settings.frame and settings.frame < settings.n:
+        notes.append(f"planner: {int(np.ceil(settings.n / settings.frame))} frames of {settings.frame} samples")
+    return notes
+
+
+@dataclass
+class _Recorder:
+    n: int
+    fs: float
+    z0: float
+    comps: dict[float, np.ndarray] = field(default_factory=dict)
+
+    def put(self, sig: Signal, start: int) -> None:
+        for fc, x in sig.comps.items():
+            if fc not in self.comps:
+                self.comps[fc] = np.zeros(self.n, dtype=complex)
+            self.comps[fc][start:start + sig.n] = x
+
+    def signal(self) -> Signal:
+        return Signal(self.fs, self.n, self.z0, 0.0, dict(self.comps))
+
+
 def run_netlist(netlist: Netlist, **overrides) -> Result:
     settings = settings_from(netlist, **overrides)
     graph = build(netlist, settings)
-    nets: dict[str, Signal] = {}
-    empty = Signal(settings.fs, settings.n, settings.z0)
-    for ref in graph.order:
-        blk = graph.blocks[ref]
-        inputs = {}
-        for pin in blk.element.pins:
-            if blk.pin_role(pin.name) in (IN, LO) and pin.net != graph.netlist.ground:
-                inputs[pin.name] = nets.get(pin.net, empty)
-        outputs = blk.process(inputs)
-        for pin_name, sig in outputs.items():
-            nets[blk.element.pin(pin_name).net] = sig
+    notes = plan(graph, settings)
+    n_total = settings.n
+    frame = settings.frame if 0 < settings.frame < n_total else n_total
+    rec = {net: _Recorder(n_total, settings.fs, settings.z0) for net in graph.driver}
+    for start in range(0, n_total, frame):
+        m = min(frame, n_total - start)
+        t0 = start / settings.fs
+        nets: dict[str, Signal] = {}
+        empty = Signal(settings.fs, m, settings.z0, t0)
+        for ref in graph.order:
+            blk = graph.blocks[ref]
+            blk.begin_frame(t0, m)
+            inputs = {}
+            for pin in blk.element.pins:
+                if blk.pin_role(pin.name) in (IN, LO) and pin.net != graph.netlist.ground:
+                    inputs[pin.name] = nets.get(pin.net, empty)
+            for pin_name, sig in blk.process(inputs).items():
+                net = blk.element.pin(pin_name).net
+                nets[net] = sig
+                rec[net].put(sig, start)
     warnings = graph.warnings + [w for b in graph.blocks.values() for w in b.warnings]
-    return Result(graph, settings, nets, warnings)
+    result = Result(graph, settings, {net: r.signal() for net, r in rec.items()}, warnings)
+    result.notes = notes
+    return result

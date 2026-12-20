@@ -1,0 +1,192 @@
+{
+  "format": "schemcap-circuit",
+  "version": 1,
+  "title": "Simple downconverter, direct passband",
+  "ground": "0",
+  "nets": [
+    "0",
+    "N001",
+    "N002",
+    "N003",
+    "N004",
+    "N005",
+    "N006",
+    "N007"
+  ],
+  "elements": [
+    {
+      "refdes": "A1",
+      "type": "rf_amp",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "N005"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "N006"
+        }
+      ],
+      "props": {
+        "gain": "20",
+        "nf": "3",
+        "op1db": "15",
+        "oip3": "25",
+        "isolation": "30",
+        "z0": "50"
+      }
+    },
+    {
+      "refdes": "AT1",
+      "type": "attenuator",
+      "pins": [
+        {
+          "number": 1,
+          "name": "1",
+          "net": "N001"
+        },
+        {
+          "number": 2,
+          "name": "2",
+          "net": "N002"
+        },
+        {
+          "number": 3,
+          "name": "gnd",
+          "net": "0"
+        }
+      ],
+      "props": {
+        "db": "70",
+        "z0": "50",
+        "topology": "pi"
+      }
+    },
+    {
+      "refdes": "MX1",
+      "type": "mixer",
+      "pins": [
+        {
+          "number": 1,
+          "name": "RF",
+          "net": "N003"
+        },
+        {
+          "number": 2,
+          "name": "LO",
+          "net": "N007"
+        },
+        {
+          "number": 3,
+          "name": "IF",
+          "net": "N004"
+        }
+      ],
+      "props": {
+        "gain": "-6",
+        "nf": "6",
+        "plo": "7",
+        "iip3": "15",
+        "lo_rf": "40",
+        "lo_if": "35",
+        "rf_if": "30",
+        "z0": "50"
+      }
+    },
+    {
+      "refdes": "V1",
+      "type": "vsin",
+      "pins": [
+        {
+          "number": 1,
+          "name": "+",
+          "net": "N007"
+        },
+        {
+          "number": 2,
+          "name": "-",
+          "net": "0"
+        }
+      ],
+      "props": {
+        "offset": "0",
+        "amplitude": "1",
+        "freq": "90M",
+        "ac": "1"
+      }
+    },
+    {
+      "refdes": "V2",
+      "type": "vsin",
+      "pins": [
+        {
+          "number": 1,
+          "name": "+",
+          "net": "N001"
+        },
+        {
+          "number": 2,
+          "name": "-",
+          "net": "0"
+        }
+      ],
+      "props": {
+        "offset": "0",
+        "amplitude": "1",
+        "freq": "100M",
+        "ac": "1"
+      }
+    },
+    {
+      "refdes": "X1",
+      "type": "bpf",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "N002"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "N003"
+        }
+      ],
+      "props": {
+        "f0": "100M",
+        "bw": "100Meg",
+        "order": "3",
+        "type": "Butterworth",
+        "ripple": "0.5",
+        "z0": "50"
+      }
+    },
+    {
+      "refdes": "X2",
+      "type": "lpf",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "N004"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "N005"
+        }
+      ],
+      "props": {
+        "f0": "10M",
+        "order": "3",
+        "type": "Butterworth",
+        "ripple": "0.5",
+        "z0": "50"
+      }
+    }
+  ],
+  "directives": ".sim mode=passband fs=2G tstop=20u",
+  "modelFiles": []
+}

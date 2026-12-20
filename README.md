@@ -5,14 +5,21 @@ Python RF system simulator driven by block diagrams from
 the `schemcap-circuit` JSON the editor exports, runs behavioral blocks, and
 shows every net in the time and frequency domain, plus an RF cascade budget.
 
-Status: core RF phase. Intermodulation, harmonics and LO spurs across all
-carriers, causal filters with real settling time, a frame-based engine, thermal
-noise from every lossy block, a frequency planner, and an RF budget with noise
-density and SNR.
+Status: analog modulation phase. AM, DSB, SSB, FM and PM modulators and
+demodulators, WAV audio in and out, and a direct passband mode, on top of the
+core RF engine: intermodulation, harmonics and LO spurs across all carriers,
+causal filters with real settling time, frames, thermal noise from every lossy
+block, a frequency planner, and an RF budget with noise density and SNR.
 
 ![Signal train of the sample downconverter](docs/simple_rx_signal_train.png)
 
 ![Two-tone test: IM3 products 70 dB below the tones](docs/two_tone_amp_signal_train.png)
+
+![FM link: 100 MHz to 10.7 MHz IF, discriminator and audio](docs/fm_link_signal_train.png)
+
+More plots: [AM link](docs/am_link_signal_train.png),
+[SSB link](docs/ssb_link_signal_train.png),
+[sample downconverter in direct passband mode](docs/simple_rx_passband_signal_train.png).
 
 ## Quick start
 
@@ -22,6 +29,9 @@ python -m venv .venv
 rfsim run examples/simple_rx.json        # prints levels + budget, writes results/*.png
 rfsim run examples/simple_rx.json --no-noise --tstop 100m
 rfsim run examples/two_tone_amp.json     # two-tone IM3 test on an amplifier
+rfsim run examples/fm_link.json --wav AUDIO   # writes results/fm_link_AUDIO.wav
+rfsim run examples/ssb_link.json --play AUDIO # listen (winsound on Windows)
+rfsim run examples/simple_rx.json --mode passband   # real RF waveform at 1.2 GS/s
 pytest
 ```
 
@@ -38,6 +48,11 @@ print(format_cascade(cascade(res)))
 print(res.tone_dbm("N006", 10e6))        # power of one spectral line, dBm
 plot_signal_train(res)
 plot_net(res, "N006")
+
+from rfsim.audio import save_wav, play
+fm = rfsim.run("examples/fm_link.json")
+save_wav(fm.signal("AUDIO"), "fm.wav")
+play(fm.signal("AUDIO"))
 ```
 
 ## How it works
@@ -70,6 +85,17 @@ plot_net(res, "N006")
 - **Planner.** Sets the highest carrier kept (`fmax`) from the source
   frequencies and the harmonic orders in the chain, drops nonlinear products
   below `floor` (default −200 dBm), and notes sources that share an envelope.
+- **Modulation.** Message (audio) signals live in a net's 0 Hz component, in
+  volts. Modulators put a carrier at `fc` with carrier `power` in dBm;
+  demodulators take the carrier at `fc` (or the strongest one) and write the
+  recovered message back to 0 Hz. SSB uses the phasing method with a Hilbert
+  FIR (good from about `f_low` = 100 Hz up). Integrators, phase unwrapping and
+  FIR states carry across frames.
+- **Direct passband mode.** `mode=passband` raises `fs` so every carrier falls
+  in the 0 Hz component, which then holds the real RF waveform. The planner
+  picks fs = 2.5 × the highest expected product and a 10 µs record unless you
+  set them. Mixers form LO harmonics with Chebyshev polynomials, so levels
+  match envelope mode. Use it for short looks at waveshapes and spurs.
 - **Graph.** Pin roles come from each block class (`in`, `out`, `lo`, `ref`).
   Ground pins are dropped, nets are checked for missing or double drivers, and
   blocks run in topological order.
@@ -87,8 +113,20 @@ plot_net(res, "N006")
 | `mixer` | Switching mixer, hard-limited LO | `gain`, `nf`, `iip3`, `iip2`, `plo` (drive warning), `lo_if`, `rf_if`, `lo_order` |
 | `rf_amp` | Gain with polynomial nonlinearity | `gain`, `nf`, `oip3`, `oip2` |
 | `combiner` | Sums every `in*` pin | `loss` (dB per input, default 0) |
+| `audio_file` | WAV message source | `file` (relative to the diagram), `amplitude` (V peak at full scale), `loop`, `channel` |
+| `am_mod` | A (1 + index · m) | `fc`, `power`, `index`, `phase` |
+| `dsb_mod` | A · index · m, carrier suppressed | `fc`, `power`, `index` |
+| `ssb_mod` | Phasing SSB | `fc`, `power`, `index`, `sideband` (usb, lsb), `f_low` |
+| `fm_mod` | FM | `fc`, `power`, `deviation` (Hz per volt) |
+| `pm_mod` | PM | `fc`, `power`, `sensitivity` (rad per volt) |
+| `envelope_det` | \|envelope\|, keeps DC | `fc`, `gain` |
+| `product_det` | Re{envelope · e^(−j·phase)}; BFO offset shifts pitch | `fc` (BFO), `phase`, `gain` |
+| `fm_det` | Discriminator | `fc`, `deviation` (Hz per output volt), `gain` |
+| `pm_det` | Phase detector | `fc`, `sensitivity`, `gain` |
 
-`combiner` needs a symbol in schematic-capture (pins `in1`, `in2`, ..., `out`).
+A message source is a `vsin` with `amplitude` in volts. Every block's input pin
+is `in` and output pin `out`, except `combiner` (`in1`, `in2`, ..., `out`) and
+the sources (`+`, `-`). These all need symbols in schematic-capture.
 
 New blocks subclass `rfsim.blocks.Block`, declare `ports`, and register with
 `@register("type_name")`.
@@ -99,8 +137,11 @@ Put a `.sim` line in the diagram's `directives` field, or pass keyword
 arguments / CLI flags:
 
 ```
-.sim fs=100k tstop=10m noise=1 seed=1 frame=8192 fmax=500M floor=-200
+.sim fs=100k tstop=10m noise=1 seed=1 frame=8192 fmax=500M floor=-200 settle=50m mode=envelope
 ```
+
+`settle` is skipped by the plots' spectra and by `tone_dbm()`, so filter and
+Hilbert start-up transients do not smear the spectrum.
 
 Number suffixes: `M` and `Meg` are mega, `m` is milli, `k`, `G`, `u`, `n`, `p`
 as usual.
@@ -111,5 +152,8 @@ as usual.
   implied by IP3 rather than read from `op1db`.
 - Mixer LO-RF isolation (reverse flow), image noise, and noise at frequencies
   with no carrier on the net are not modeled.
-- No modulation blocks yet (AM/FM/SSB, digital), no direct-passband mode, no
-  PySide6 viewer. These follow the roadmap in the architecture proposal.
+- No PLL, AGC or carrier-recovery loops yet (deferred), and detectors are
+  ideal (no diode curve or limiter model).
+- No digital modulation and no PySide6 viewer yet. These follow the roadmap in
+  the architecture proposal.
+- The RF budget runs in envelope mode only.

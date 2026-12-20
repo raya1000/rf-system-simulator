@@ -1,0 +1,194 @@
+{
+  "format": "schemcap-circuit",
+  "version": 1,
+  "title": "FM link: 1 kHz tone, 3 kHz deviation, 10.7 MHz IF",
+  "ground": "0",
+  "nets": [
+    "0",
+    "AUDIO",
+    "DISC",
+    "IF",
+    "IFA",
+    "IFF",
+    "LO",
+    "MSG",
+    "TX"
+  ],
+  "elements": [
+    {
+      "refdes": "V1",
+      "type": "vsin",
+      "pins": [
+        {
+          "number": 1,
+          "name": "+",
+          "net": "MSG"
+        },
+        {
+          "number": 2,
+          "name": "-",
+          "net": "0"
+        }
+      ],
+      "props": {
+        "freq": "1k",
+        "amplitude": "1"
+      }
+    },
+    {
+      "refdes": "MOD1",
+      "type": "fm_mod",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "MSG"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "TX"
+        }
+      ],
+      "props": {
+        "fc": "100M",
+        "power": "-70",
+        "deviation": "3k"
+      }
+    },
+    {
+      "refdes": "V2",
+      "type": "vsin",
+      "pins": [
+        {
+          "number": 1,
+          "name": "+",
+          "net": "LO"
+        },
+        {
+          "number": 2,
+          "name": "-",
+          "net": "0"
+        }
+      ],
+      "props": {
+        "freq": "89.3M",
+        "power": "7"
+      }
+    },
+    {
+      "refdes": "MX1",
+      "type": "mixer",
+      "pins": [
+        {
+          "number": 1,
+          "name": "RF",
+          "net": "TX"
+        },
+        {
+          "number": 2,
+          "name": "LO",
+          "net": "LO"
+        },
+        {
+          "number": 3,
+          "name": "IF",
+          "net": "IF"
+        }
+      ],
+      "props": {
+        "gain": "-6",
+        "nf": "8",
+        "iip3": "15",
+        "plo": "7",
+        "lo_if": "35",
+        "rf_if": "30",
+        "lo_order": "3"
+      }
+    },
+    {
+      "refdes": "X1",
+      "type": "bpf",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "IF"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "IFF"
+        }
+      ],
+      "props": {
+        "f0": "10.7M",
+        "bw": "30k",
+        "order": "4"
+      }
+    },
+    {
+      "refdes": "A1",
+      "type": "rf_amp",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "IFF"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "IFA"
+        }
+      ],
+      "props": {
+        "gain": "40",
+        "nf": "4",
+        "oip3": "30"
+      }
+    },
+    {
+      "refdes": "D1",
+      "type": "fm_det",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "IFA"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "DISC"
+        }
+      ],
+      "props": {
+        "fc": "10.7M",
+        "deviation": "3k"
+      }
+    },
+    {
+      "refdes": "X2",
+      "type": "lpf",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "DISC"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "AUDIO"
+        }
+      ],
+      "props": {
+        "f0": "5k",
+        "order": "4"
+      }
+    }
+  ],
+  "directives": ".sim fs=100k tstop=200m settle=50m noise=1",
+  "modelFiles": []
+}

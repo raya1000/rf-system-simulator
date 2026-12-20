@@ -14,4 +14,5 @@ __version__ = "0.1.0"
 def run(path: str | Path, **settings) -> Result:
     """Simulate a ``schemcap-circuit`` JSON file. Keyword settings override
     the file's ``.sim`` directive: ``fs``, ``tstop``, ``noise``, ``seed``."""
+    settings.setdefault("base_dir", str(Path(path).resolve().parent))
     return run_netlist(load(path), **settings)

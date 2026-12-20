@@ -1,0 +1,105 @@
+{
+  "format": "schemcap-circuit",
+  "version": 1,
+  "title": "Two-tone amplifier test",
+  "ground": "0",
+  "nets": [
+    "0",
+    "N001",
+    "N002",
+    "N003",
+    "N004"
+  ],
+  "elements": [
+    {
+      "refdes": "V1",
+      "type": "vsin",
+      "pins": [
+        {
+          "number": 1,
+          "name": "+",
+          "net": "N001"
+        },
+        {
+          "number": 2,
+          "name": "-",
+          "net": "0"
+        }
+      ],
+      "props": {
+        "freq": "10M",
+        "power": "-30"
+      }
+    },
+    {
+      "refdes": "V2",
+      "type": "vsin",
+      "pins": [
+        {
+          "number": 1,
+          "name": "+",
+          "net": "N002"
+        },
+        {
+          "number": 2,
+          "name": "-",
+          "net": "0"
+        }
+      ],
+      "props": {
+        "freq": "10.001M",
+        "power": "-30"
+      }
+    },
+    {
+      "refdes": "C1",
+      "type": "combiner",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in1",
+          "net": "N001"
+        },
+        {
+          "number": 2,
+          "name": "in2",
+          "net": "N002"
+        },
+        {
+          "number": 3,
+          "name": "out",
+          "net": "N003"
+        }
+      ],
+      "props": {
+        "loss": "0"
+      }
+    },
+    {
+      "refdes": "A1",
+      "type": "rf_amp",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "N003"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "N004"
+        }
+      ],
+      "props": {
+        "gain": "20",
+        "nf": "3",
+        "oip3": "25",
+        "oip2": "45",
+        "op1db": "15",
+        "z0": "50"
+      }
+    }
+  ],
+  "directives": ".sim fs=100k tstop=100m noise=1",
+  "modelFiles": []
+}

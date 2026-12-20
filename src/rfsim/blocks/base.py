@@ -31,6 +31,9 @@ class Settings:
     noise: bool = True
     seed: int = 1
     z0: float = 50.0
+    frame: int = 0  # samples per frame; 0 = whole record in one frame
+    fmax: float = 0.0  # highest carrier kept; 0 = set by the planner
+    floor_dbm: float = -200.0  # nonlinear products below this are dropped
     rng: np.random.Generator | None = field(default=None, repr=False)
 
     @property
@@ -57,6 +60,13 @@ class Block:
         self.refdes = element.refdes
         self.settings = settings
         self.warnings: list[str] = []
+        self.t0 = 0.0  # start time of the current frame
+        self.n = settings.n  # samples in the current frame
+
+    def begin_frame(self, t0: float, n: int) -> None:
+        """Called by the engine before each ``process``. State persists between frames."""
+        self.t0 = t0
+        self.n = n
 
     # -- parameters -------------------------------------------------------
     def has(self, name: str) -> bool:
@@ -77,7 +87,9 @@ class Block:
         return str(self.defaults.get(name, default))
 
     def warn(self, msg: str) -> None:
-        self.warnings.append(f"{self.refdes}: {msg}")
+        msg = f"{self.refdes}: {msg}"
+        if msg not in self.warnings:
+            self.warnings.append(msg)
 
     # -- simulation -------------------------------------------------------
     def process(self, inputs: dict[str, Signal]) -> dict[str, Signal]:
@@ -91,6 +103,10 @@ class Block:
     def iip3_dbm(self) -> float:
         """Input IP3 for the cascade budget (inf = linear)."""
         return float("inf")
+
+    def max_harmonic(self) -> int:
+        """Highest multiple of an input frequency this block can create (planner hint)."""
+        return 1
 
     def pin_role(self, pin_name: str) -> str:
         return self.ports.get(pin_name, REF)

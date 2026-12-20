@@ -77,9 +77,10 @@ def test_example_order_and_levels():
 
 def test_noise_floor_matches_kt0b():
     res = rfsim.run(EXAMPLE, noise=True, seed=3, tstop=0.1)  # 10k samples
-    # 190 MHz carries only noise at the amp output: kT0*fs*(F-1)+... dominated by A1 (NF 3 dB) + 20 dB gain
+    # 190 MHz carries only noise at the amp output. The LPF's own loss leaves kT0 at
+    # its output, so the amp sees F*kT0*B: kT0B + NF (3 dB) + gain (20 dB).
     kt0b = 10 * math.log10(1.380649e-23 * 290 * res.settings.fs) + 30
-    expected = kt0b + 10 * math.log10(10 ** 0.3 - 1) + 20
+    expected = kt0b + 3 + 20
     assert res.signal("N006").power_dbm(190e6) == pytest.approx(expected, abs=0.3)
 
 

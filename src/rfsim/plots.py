@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
-from scipy.signal.windows import blackmanharris
+from scipy.signal.windows import blackmanharris, flattop
 
 from .engine import Result
 from .signal import Signal
@@ -11,20 +11,37 @@ from .signal import Signal
 FLOOR_DBM = -200.0
 
 
-def component_spectrum(sig: Signal, fc: float) -> tuple[np.ndarray, np.ndarray]:
-    """Fine spectrum of one carrier: (absolute freq Hz, dBm per bin)."""
-    x = sig.comps[fc]
-    w = blackmanharris(sig.n) if sig.n > 1 else np.ones(1)
+def component_spectrum(sig: Signal, fc: float, window=blackmanharris,
+                       start: int = 0) -> tuple[np.ndarray, np.ndarray]:
+    """Fine spectrum of one carrier: (absolute freq Hz, dBm per bin).
+
+    The window is scaled for tone amplitude, so a pure tone reads its power.
+    ``start`` skips that many samples at the beginning of the record.
+    """
+    x = sig.comps[fc][start:]
+    n = len(x)
+    w = window(n) if n > 1 else np.ones(1)
     if fc == 0.0:
         X = np.fft.rfft(x.real * w) / w.sum()
-        f = np.fft.rfftfreq(sig.n, 1 / sig.fs)
+        f = np.fft.rfftfreq(n, 1 / sig.fs)
         p_w = 2 * np.abs(X) ** 2 / sig.z0
         p_w[0] /= 2
     else:
         X = np.fft.fftshift(np.fft.fft(x * w)) / w.sum()
-        f = fc + np.fft.fftshift(np.fft.fftfreq(sig.n, 1 / sig.fs))
+        f = fc + np.fft.fftshift(np.fft.fftfreq(n, 1 / sig.fs))
         p_w = np.abs(X) ** 2 / (2 * sig.z0)
     return f, 10 * np.log10(np.maximum(p_w, 1e-30)) + 30
+
+
+def tone_power_dbm(sig: Signal, f: float, start: float = 0.0) -> float:
+    """Power of the spectral line nearest ``f`` (flat-top window, +/- 3 bins)."""
+    key = sig.key_for(f)
+    if key not in sig.comps:
+        return -np.inf
+    skip = int(round(start * sig.fs))
+    freqs, p = component_spectrum(sig, key, flattop, skip)
+    near = np.abs(freqs - f) <= 3 * sig.fs / (sig.n - skip)
+    return float(np.max(p[near])) if np.any(near) else -np.inf
 
 
 def waveform_window(sig: Signal, span_db: float = 30.0) -> tuple[np.ndarray, np.ndarray]:
@@ -110,7 +127,7 @@ def plot_signal_train(result: Result, nets: list[str] | None = None, path: str |
         plot_net(result, net, row, fmax=fmax)
     title = result.graph.netlist.title or "RF system"
     fig.suptitle(f"{title}: signal train", fontsize=12)
-    fig.tight_layout(rect=(0, 0, 1, 1 - 0.35 / len(nets)))
+    fig.tight_layout(rect=(0, 0, 1, 1 - 0.45 / fig.get_figheight()))
     if path:
         fig.savefig(path, dpi=110)
     return fig

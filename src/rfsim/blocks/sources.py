@@ -26,17 +26,20 @@ class SineSource(Block):
             return vpeak_to_dbm(self.num("amplitude"), z0)
         raise KeyError(f"{self.refdes}: needs 'power' (dBm) or 'amplitude' (V peak)")
 
+    def frequencies(self) -> list[float]:
+        return [self.num("freq")]
+
     def process(self, inputs):
         s = self.settings
-        out = Signal(s.fs, s.n, s.z0)
+        out = Signal(s.fs, self.n, s.z0, self.t0)
         f = self.num("freq")
         a = dbm_to_vpeak(self.level_dbm(), s.z0) * np.exp(1j * np.deg2rad(self.num("phase")))
-        out.add(f, a)
+        key = out.add(f, a)
         offset = self.num("offset")
         if offset:
             out.add(0.0, offset)
         rng = s.noise_rng()
         if rng is not None:
             # thermal noise of the source resistance, kT0 over the envelope bandwidth
-            out.comps[next(iter(out.comps))] += thermal_noise(s.n, KT0 * s.fs, s.z0, rng)
+            out.comps[key] = out.comps[key] + thermal_noise(self.n, KT0 * s.fs, s.z0, rng)
         return {"+": out}

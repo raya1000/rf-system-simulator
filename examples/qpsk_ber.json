@@ -1,0 +1,69 @@
+{
+  "format": "schemcap-circuit",
+  "version": 1,
+  "title": "QPSK in AWGN for BER sweeps (rfsim ber --set X1.ebn0=0:1:10)",
+  "ground": "0",
+  "nets": [
+    "DATA",
+    "RX",
+    "TX"
+  ],
+  "elements": [
+    {
+      "refdes": "U1",
+      "type": "dig_mod",
+      "pins": [
+        {
+          "number": 1,
+          "name": "out",
+          "net": "TX"
+        }
+      ],
+      "props": {
+        "scheme": "qpsk",
+        "fc": "10M",
+        "power": "0",
+        "symbol_rate": "1200"
+      }
+    },
+    {
+      "refdes": "X1",
+      "type": "channel",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "TX"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "RX"
+        }
+      ],
+      "props": {
+        "ebn0": "8",
+        "bit_rate": "2400"
+      }
+    },
+    {
+      "refdes": "U2",
+      "type": "dig_demod",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "RX"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "DATA"
+        }
+      ],
+      "props": {}
+    }
+  ],
+  "directives": ".sim fs=9.6k tstop=20 noise=0",
+  "modelFiles": []
+}

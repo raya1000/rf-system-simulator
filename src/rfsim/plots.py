@@ -189,3 +189,52 @@ def plot_signal_train(result: Result, nets: list[str] | None = None, path: str |
     if path:
         fig.savefig(path, dpi=110)
     return fig
+
+
+def plot_digital(result: Result, path: str | None = None):
+    """Constellation (or FSK level histogram) and eye diagram for each digital demodulator."""
+    import matplotlib.pyplot as plt
+
+    meas = [m for m in result.measurements.values() if m.ok]
+    if not meas:
+        return None
+    fig, axes = plt.subplots(len(meas), 3, figsize=(15, 4.4 * len(meas)), squeeze=False)
+    for row, m in zip(axes, meas):
+        a0, a1, a2 = row
+        t = np.linspace(-1, 1, m.eye.shape[1])
+        if np.iscomplexobj(m.ideal) and m.scheme not in ("2fsk", "4fsk", "msk", "gmsk", "gfsk"):
+            c = m.constellation
+            a0.plot(c.real, c.imag, ".", ms=2, alpha=0.5, color="tab:blue")
+            a0.plot(m.ideal.real, m.ideal.imag, "+", ms=12, mew=1.5, color="tab:red")
+            lim = 1.3 * max(1.0, float(np.max(np.abs(m.ideal))))
+            a0.set_xlim(-lim, lim)
+            a0.set_ylim(-lim, lim)
+            a0.set_aspect("equal")
+            a0.set_xlabel("I")
+            a0.set_ylabel("Q")
+            a0.set_title(f"{m.refdes} constellation ({m.scheme})")
+        else:
+            a0.hist(np.real(m.constellation), bins=120, color="tab:blue")
+            for lv in np.real(m.ideal):
+                a0.axvline(lv, color="tab:red", lw=0.8)
+            a0.set_xlabel("frequency at the decision instant (1 = deviation of a long run)")
+            a0.set_title(f"{m.refdes} {m.scheme} levels")
+        a1.plot(t, m.eye.T, color="tab:blue", lw=0.4, alpha=0.4)
+        a1.set_xlabel("time (symbols)")
+        a1.set_title("eye, I" if m.eye_q is not None else ("eye" if m.scheme in ("ook", "bpsk") else "frequency eye"))
+        if m.eye_q is not None:
+            a2.plot(t, m.eye_q.T, color="tab:green", lw=0.4, alpha=0.4)
+            a2.set_xlabel("time (symbols)")
+            a2.set_title("eye, Q")
+        else:
+            a2.axis("off")
+        for ax in (a1, a2):
+            ax.grid(True, alpha=0.3)
+        a0.grid(True, alpha=0.3)
+        a2.text(0.02, 0.02, m.summary().replace(", ", "\n"), transform=a2.transAxes, fontsize=8,
+                va="bottom", family="monospace", bbox=dict(fc="white", ec="0.8", alpha=0.9))
+    fig.tight_layout()
+    if path:
+        fig.savefig(path, dpi=110)
+        plt.close(fig)
+    return fig

@@ -25,7 +25,18 @@ def main(argv=None) -> int:
     r.add_argument("--wav", action="append", default=[], metavar="NET",
                    help="write NET's baseband (audio) to a WAV file; repeatable")
     r.add_argument("--play", metavar="NET", help="play NET's baseband audio")
+    b = sub.add_parser("ber", help="sweep a parameter and plot bit error rate")
+    b.add_argument("diagram")
+    b.add_argument("--set", required=True, metavar="REF.param=VALUES",
+                   help="for example X1.ebn0=0:1:10 (start:step:stop) or X1.ebn0=0,4,8")
+    b.add_argument("--demod", help="dig_demod to read (default: the first)")
+    b.add_argument("--tstop", help="record length per point, e.g. 20")
+    b.add_argument("--seed", type=int)
+    b.add_argument("--out", default="results")
+    b.add_argument("--no-plot", action="store_true")
     args = ap.parse_args(argv)
+    if args.cmd == "ber":
+        return _ber(args)
 
     res = run(
         args.diagram,
@@ -53,6 +64,12 @@ def main(argv=None) -> int:
         png = out / (Path(args.diagram).stem + "_signal_train.png")
         plot_signal_train(res, path=str(png))
         print(f"\nsaved {png}")
+        if res.measurements:
+            from .plots import plot_digital
+
+            png = out / (Path(args.diagram).stem + "_digital.png")
+            plot_digital(res, path=str(png))
+            print(f"saved {png}")
     if args.wav:
         from .audio import save_wav
 
@@ -65,6 +82,25 @@ def main(argv=None) -> int:
         from .audio import play
 
         play(res.signal(args.play))
+    return 0
+
+
+def _ber(args) -> int:
+    from .sweep import ber_curve, format_ber, parse_values, plot_ber
+
+    target, _, vals = args.set.partition("=")
+    settings = {"tstop": parse_value(args.tstop) if args.tstop else None, "seed": args.seed}
+    scheme, points = ber_curve(args.diagram, target, parse_values(vals), args.demod, **settings)
+    print(format_ber(target, points))
+    if not args.no_plot:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        out = Path(args.out)
+        out.mkdir(parents=True, exist_ok=True)
+        png = out / (Path(args.diagram).stem + "_ber.png")
+        plot_ber(target, scheme, points, str(png))
+        print(f"\nsaved {png}")
     return 0
 
 

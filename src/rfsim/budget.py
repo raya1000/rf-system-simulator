@@ -113,6 +113,9 @@ def cascade(result: Result, output_net: str | None = None) -> list[Stage]:
             continue
         p_in = result.nets[in_net].power_dbm(freqs[i - 1])
         gain = p_out - p_in
+        if hasattr(blk, "budget_gain_db"):  # e.g. a channel whose added noise would read as gain
+            gain = blk.budget_gain_db()
+            p_out = p_in + gain
         if not math.isfinite(gain):
             break
         from .blocks.filters import AnalogFilter

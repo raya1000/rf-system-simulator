@@ -145,6 +145,7 @@ class Result:
     nets: dict[str, Signal]
     warnings: list[str]
     notes: list[str] = field(default_factory=list)
+    measurements: dict = field(default_factory=dict)  # refdes -> digital.Measurement
 
     def signal(self, net: str) -> Signal:
         return self.nets[net]
@@ -168,6 +169,8 @@ class Result:
             for fc, p in self.nets[net].table():
                 if p >= min_dbm:
                     lines.append(f"    {fc / 1e6:12.6f} MHz  {p:8.2f} dBm")
+        for m in self.measurements.values():
+            lines.append(m.summary())
         for w in self.warnings:
             lines.append(f"warning: {w}")
         return "\n".join(lines)
@@ -242,6 +245,9 @@ class _Recorder:
 def run_netlist(netlist: Netlist, **overrides) -> Result:
     settings = settings_from(netlist, **overrides)
     graph = build(netlist, settings)
+    for blk in graph.blocks.values():
+        if hasattr(blk, "link"):
+            blk.link(graph)
     notes = plan(graph, settings)
     n_total = settings.n
     frame = settings.frame if 0 < settings.frame < n_total else n_total
@@ -262,7 +268,18 @@ def run_netlist(netlist: Netlist, **overrides) -> Result:
                 net = blk.pin_net(pin_name)
                 nets[net] = sig
                 rec[net].put(sig, start)
+    if frame < n_total:
+        for ref in graph.order:
+            blk = graph.blocks[ref]
+            for pin_name, sig in (blk.finish() if hasattr(blk, "finish") else {}).items():
+                net = blk.pin_net(pin_name)
+                rec[net].put(sig, 0)
+                if graph.loads.get(net):
+                    graph.warnings.append(f"{ref}: with frames, blocks after it only see its output "
+                                          "in the last frame (run without frame= for a full result)")
     warnings = graph.warnings + [w for b in graph.blocks.values() for w in b.warnings]
     result = Result(graph, settings, {net: r.signal() for net, r in rec.items()}, warnings)
     result.notes = notes
+    result.measurements = {r: b.measurement for r, b in graph.blocks.items()
+                           if getattr(b, "measurement", None) is not None}
     return result

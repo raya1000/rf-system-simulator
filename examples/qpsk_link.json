@@ -1,0 +1,212 @@
+{
+  "format": "schemcap-circuit",
+  "version": 1,
+  "title": "QPSK link: 145 MHz transmitter, path loss, superhet receiver",
+  "ground": "0",
+  "nets": [
+    "0",
+    "ANT",
+    "DATA",
+    "IF",
+    "IFA",
+    "IFF",
+    "LNA",
+    "LO",
+    "RFF",
+    "TX"
+  ],
+  "elements": [
+    {
+      "refdes": "U1",
+      "type": "dig_mod",
+      "pins": [
+        {
+          "number": 1,
+          "name": "out",
+          "net": "TX"
+        }
+      ],
+      "props": {
+        "scheme": "qpsk",
+        "fc": "145M",
+        "power": "10",
+        "symbol_rate": "2400",
+        "pulse": "rrc",
+        "alpha": "0.35"
+      }
+    },
+    {
+      "refdes": "X1",
+      "type": "channel",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "TX"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "ANT"
+        }
+      ],
+      "props": {
+        "loss": "124"
+      }
+    },
+    {
+      "refdes": "A1",
+      "type": "rf_amp",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "ANT"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "LNA"
+        }
+      ],
+      "props": {
+        "gain": "20",
+        "nf": "2",
+        "oip3": "25"
+      }
+    },
+    {
+      "refdes": "X2",
+      "type": "bpf",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "LNA"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "RFF"
+        }
+      ],
+      "props": {
+        "f0": "145M",
+        "bw": "4M",
+        "order": "3"
+      }
+    },
+    {
+      "refdes": "V2",
+      "type": "vsin",
+      "pins": [
+        {
+          "number": 1,
+          "name": "+",
+          "net": "LO"
+        },
+        {
+          "number": 2,
+          "name": "-",
+          "net": "0"
+        }
+      ],
+      "props": {
+        "freq": "134.3M",
+        "power": "7"
+      }
+    },
+    {
+      "refdes": "MX1",
+      "type": "mixer",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "RFF"
+        },
+        {
+          "number": 2,
+          "name": "lo",
+          "net": "LO"
+        },
+        {
+          "number": 3,
+          "name": "out",
+          "net": "IF"
+        }
+      ],
+      "props": {
+        "gain": "-6",
+        "nf": "8",
+        "iip3": "15",
+        "plo": "7",
+        "lo_if": "35",
+        "rf_if": "30"
+      }
+    },
+    {
+      "refdes": "X3",
+      "type": "bpf",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "IF"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "IFF"
+        }
+      ],
+      "props": {
+        "f0": "10.7M",
+        "bw": "15k",
+        "order": "4"
+      }
+    },
+    {
+      "refdes": "A2",
+      "type": "rf_amp",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "IFF"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "IFA"
+        }
+      ],
+      "props": {
+        "gain": "40",
+        "nf": "4",
+        "oip3": "30"
+      }
+    },
+    {
+      "refdes": "U2",
+      "type": "dig_demod",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "IFA"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "DATA"
+        }
+      ],
+      "props": {
+        "fc": "10.7M"
+      }
+    }
+  ],
+  "directives": ".sim fs=48k tstop=2 settle=20m noise=1",
+  "modelFiles": []
+}

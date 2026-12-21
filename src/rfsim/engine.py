@@ -257,9 +257,9 @@ def run_netlist(netlist: Netlist, **overrides) -> Result:
             inputs = {}
             for pin in blk.element.pins:
                 if blk.pin_role(pin.name) in (IN, LO) and pin.net != graph.netlist.ground:
-                    inputs[pin.name] = nets.get(pin.net, empty)
+                    inputs[blk.canonical(pin.name)] = nets.get(pin.net, empty)
             for pin_name, sig in blk.process(inputs).items():
-                net = blk.element.pin(pin_name).net
+                net = blk.pin_net(pin_name)
                 nets[net] = sig
                 rec[net].put(sig, start)
     warnings = graph.warnings + [w for b in graph.blocks.values() for w in b.warnings]

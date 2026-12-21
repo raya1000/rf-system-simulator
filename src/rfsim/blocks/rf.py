@@ -36,6 +36,7 @@ def saturation_amplitude(iip3_dbm: float, z0: float) -> float | None:
 @register("attenuator")
 class Attenuator(Block):
     ports = {"1": IN, "2": OUT, "gnd": REF}
+    aliases = {"in": "1", "out": "2"}
     defaults = {"db": 0.0}
 
     def process(self, inputs):
@@ -93,7 +94,7 @@ class Combiner(Block):
     defaults = {"loss": 0.0}
 
     def pin_role(self, pin_name):
-        if pin_name.startswith("in"):
+        if self.canonical(pin_name).startswith("in"):
             return IN
         return super().pin_role(pin_name)
 

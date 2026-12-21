@@ -58,6 +58,7 @@ class Block:
 
     type_name = ""
     ports: dict[str, str] = {}
+    aliases: dict[str, str] = {}  # other pin spellings schematic-capture may export -> canonical name
     defaults: dict[str, float | str] = {}
 
     def __init__(self, element: Element, settings: Settings):
@@ -86,6 +87,18 @@ class Block:
             raise KeyError(f"{self.refdes}: missing parameter {name!r}")
         return float(default)
 
+    def flag(self, name: str, default: bool = False) -> bool:
+        """Boolean parameter: accepts true/false, yes/no, on/off and numbers."""
+        if not self.has(name):
+            raw = self.defaults.get(name, default)
+            return bool(raw) if not isinstance(raw, str) else raw.strip().lower() in ("1", "true", "yes", "on")
+        raw = str(self.element.props[name]).strip().lower()
+        if raw in ("true", "yes", "on"):
+            return True
+        if raw in ("false", "no", "off"):
+            return False
+        return parse_value(raw) != 0
+
     def text(self, name: str, default: str = "") -> str:
         if self.has(name):
             return str(self.element.props[name]).strip()
@@ -113,5 +126,16 @@ class Block:
         """Highest multiple of an input frequency this block can create (planner hint)."""
         return 1
 
+    def canonical(self, pin_name: str) -> str:
+        """The block's own name for a pin, resolving export aliases."""
+        return self.aliases.get(pin_name, pin_name)
+
     def pin_role(self, pin_name: str) -> str:
-        return self.ports.get(pin_name, REF)
+        return self.ports.get(self.canonical(pin_name), REF)
+
+    def pin_net(self, canonical_name: str) -> str:
+        """Net attached to the pin with this canonical name."""
+        for p in self.element.pins:
+            if self.canonical(p.name) == canonical_name:
+                return p.net
+        raise KeyError(f"{self.refdes} has no pin {canonical_name!r}")

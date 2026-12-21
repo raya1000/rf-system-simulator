@@ -32,10 +32,12 @@ class AudioFileSource(Block):
     """Message source from a WAV file. ``file`` is relative to the diagram's folder.
 
     ``amplitude`` is the volts peak for digital full scale (default 1). With
-    ``loop`` = 1 (default) the file repeats; otherwise it is followed by silence."""
+    ``loop`` true (default; true/false or 1/0) the file repeats; otherwise it is
+    followed by silence."""
 
-    ports = {"+": OUT, "-": REF, "out": OUT}
-    defaults = {"amplitude": 1.0, "loop": 1, "channel": 0}
+    ports = {"+": OUT, "-": REF}
+    aliases = {"out": "+"}
+    defaults = {"amplitude": 1.0, "loop": True, "channel": 0}
 
     def __init__(self, element, settings):
         super().__init__(element, settings)
@@ -50,7 +52,7 @@ class AudioFileSource(Block):
                 path = Path(s.base_dir or ".") / path
             self._data = read_wav(path, s.fs, int(self.num("channel"))) * self.num("amplitude")
         d = self._data
-        if self.num("loop") and len(d):
+        if self.flag("loop") and len(d):
             idx = (self._pos + np.arange(self.n)) % len(d)
             x = d[idx]
         else:
@@ -60,5 +62,4 @@ class AudioFileSource(Block):
         self._pos += self.n
         out = Signal(s.fs, self.n, s.z0, self.t0)
         out.add(0.0, x)
-        pins = [p.name for p in self.element.pins if self.pin_role(p.name) == OUT]
-        return {pins[0]: out}
+        return {"+": out}

@@ -73,55 +73,113 @@ def _time_scale(tmax: float) -> tuple[float, str]:
     return 1e-12, "ps"
 
 
+def _decimate_for_plot(t: np.ndarray, y: np.ndarray, max_points: int = 5000):
+    step = max(1, len(t) // max_points)
+    return t[::step], y[::step]
+
+
+def _plot_time(ax, result: Result, sig: Signal, label: str) -> None:
+    main = sig.strongest()
+    ax.set_title(label, fontsize=9, loc="left")
+    ax.grid(alpha=0.3)
+    if main is None:
+        return
+    x = sig.comps[main]
+    if main == 0.0:
+        # baseband message or direct-passband RF: the last 2000 samples (after settling)
+        k = min(sig.n, 2000)
+        t = sig.t[-k:]
+        v = x.real[-k:]
+        what = "waveform"
+    else:
+        mag = np.abs(x)
+        if np.std(mag) > 0.01 * np.mean(mag):
+            k = min(sig.n, 2000)
+            t, v = sig.t[-k:], mag[-k:]
+            what = f"envelope |x| at {main / 1e6:g} MHz"
+        else:
+            t, v = waveform_window(sig)
+            what = "RF waveform"
+    t0 = t[0] if len(t) else 0.0
+    ts, tu = _time_scale(max(t[-1] - t0, 1e-12) if len(t) else 1.0)
+    ax.plot((t - t0) / ts, v, lw=1)
+    ax.set_xlabel(f"time from {t0 * 1e3:.4g} ms ({tu})" if t0 else f"time ({tu})")
+    ax.set_ylabel(f"V, {what}", fontsize=8)
+
+
 def plot_net(result: Result, net: str, axes=None, fmax: float | None = None):
+    """Three views of one net: time, spectrum overview, and fine spectrum of the main carrier."""
     import matplotlib.pyplot as plt
 
     sig = result.nets[net]
     if axes is None:
         _, axes = plt.subplots(1, 3, figsize=(15, 3.2))
     ax_t, ax_f, ax_z = axes
-    label = result.graph.net_label(net)
-
-    t, v = waveform_window(sig)
-    ts, tu = _time_scale(t[-1] if len(t) else 1.0)
-    ax_t.plot(t / ts, v, lw=1)
-    ax_t.set_xlabel(f"time ({tu})")
-    ax_t.set_ylabel("V")
-    ax_t.set_title(label, fontsize=9, loc="left")
-    ax_t.grid(alpha=0.3)
+    _plot_time(ax_t, result, sig, result.graph.net_label(net))
 
     rows = [(f, p) for f, p in sig.table() if p > FLOOR_DBM]
-    if fmax is None:
-        fmax = max([f for f, _ in rows] + [1.0]) * 1.15
+    if fmax is None or (rows and all(f == 0.0 for f, _ in rows)):
+        fmax = _overview_fmax(result, [sig])  # a baseband-only net gets its own 0..fs/2 axis
     fsc, fu = _freq_scale(fmax)
     floor = min([p for _, p in rows] + [-100.0]) - 20
+    top = max([p for _, p in rows] + [floor + 10]) + 15
+    skip = int(round(result.settings.settle * sig.fs))
+    if 0.0 in sig.comps:
+        f, p = component_spectrum(sig, 0.0, start=skip)
+        ax_f.plot(f / fsc, p, lw=0.7)
+        floor = min(floor, float(np.percentile(p, 5)) - 10)
     for f, p in rows:
-        ax_f.vlines(f / fsc, floor, p, lw=2)
-        ax_f.annotate(f"{p:.1f}", (f / fsc, p), textcoords="offset points", xytext=(0, 3),
-                      ha="center", fontsize=7)
+        if f > 0:
+            ax_f.vlines(f / fsc, floor, p, lw=2)
+            ax_f.annotate(f"{p:.1f}", (f / fsc, p), textcoords="offset points", xytext=(0, 3),
+                          ha="center", fontsize=7)
     ax_f.set_xlim(0, fmax / fsc)
-    ax_f.set_ylim(floor, max([p for _, p in rows] + [floor + 10]) + 15)
+    ax_f.set_ylim(floor, top)
     ax_f.set_xlabel(f"frequency ({fu})")
-    ax_f.set_ylabel("dBm per carrier")
+    ax_f.set_ylabel("dBm (per carrier; baseband per bin)", fontsize=8)
     ax_f.set_title("spectrum overview", fontsize=9, loc="left")
     ax_f.grid(alpha=0.3)
 
     if rows:
         main = rows[0][0]
-        f, p = component_spectrum(sig, main)
-        ax_z.plot((f - main) / 1e3, p, lw=0.8)
-        ax_z.set_xlabel(f"offset from {main / 1e6:g} MHz (kHz)")
+        f, p = component_spectrum(sig, main, start=skip)
+        rbw = f"RBW {result.settings.fs / (sig.n - skip):g} Hz bins"
+        df = f[1] - f[0] if len(f) > 1 else 1.0
+        if main == 0.0:
+            ac = f > 20 * df  # skip DC and its window skirt
+            fp = f[ac][np.argmax(p[ac])] if np.any(ac) else 0.0
+            hi = min(f[-1], max(4 * fp, 40 * df))
+            fsz, fuz = _freq_scale(hi)
+            keep = f <= hi
+            ax_z.plot(f[keep] / fsz, p[keep], lw=0.8)
+            ax_z.set_xlabel(f"frequency ({fuz})")
+            ax_z.set_title(f"baseband spectrum, {rbw}", fontsize=9, loc="left")
+        else:
+            # zoom to the occupied band: bins 20 dB over the median floor, times 3
+            busy = np.abs(f[p > np.median(p) + 20] - main)
+            half = min(sig.fs / 2, max(3 * (busy.max() if len(busy) else 0.0), 40 * df))
+            keep = np.abs(f - main) <= half
+            f, p = f[keep], p[keep]
+            ax_z.plot((f - main) / 1e3, p, lw=0.8)
+            ax_z.set_xlabel(f"offset from {main / 1e6:g} MHz (kHz)")
+            ax_z.set_title(f"fine spectrum, {rbw}", fontsize=9, loc="left")
         ax_z.set_ylabel("dBm per bin")
-        ax_z.set_title(f"fine spectrum, RBW {result.settings.fs / sig.n:g} Hz bins", fontsize=9, loc="left")
         ax_z.grid(alpha=0.3)
     return axes
+
+
+def _overview_fmax(result: Result, sigs: list[Signal]) -> float:
+    if result.settings.mode == "passband":
+        return result.settings.fs / 2
+    f = max([k for s in sigs for k, p in s.table() if k > 0 and p > FLOOR_DBM] + [0.0])
+    return f * 1.15 if f > 0 else result.settings.fs / 2
 
 
 def plot_signal_train(result: Result, nets: list[str] | None = None, path: str | None = None):
     import matplotlib.pyplot as plt
 
     nets = nets or result.graph.nets_in_order()
-    fmax = max([f for n in nets for f, p in result.nets[n].table() if p > FLOOR_DBM] + [1.0]) * 1.15
+    fmax = _overview_fmax(result, [result.nets[n] for n in nets])
     fig, axes = plt.subplots(len(nets), 3, figsize=(16, 2.9 * len(nets)), squeeze=False)
     for row, net in zip(axes, nets):
         plot_net(result, net, row, fmax=fmax)

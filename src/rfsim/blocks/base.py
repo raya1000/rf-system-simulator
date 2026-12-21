@@ -34,6 +34,11 @@ class Settings:
     frame: int = 0  # samples per frame; 0 = whole record in one frame
     fmax: float = 0.0  # highest carrier kept; 0 = set by the planner
     floor_dbm: float = -200.0  # nonlinear products below this are dropped
+    settle: float = 0.0  # s at the start of the record that plots and tone_dbm skip by default
+    mode: str = "envelope"  # or "passband": real RF sampled directly at a high fs
+    base_dir: str = ""  # folder of the diagram, for relative data files
+    fs_given: bool = False  # set when fs came from the diagram or the caller
+    tstop_given: bool = False
     rng: np.random.Generator | None = field(default=None, repr=False)
 
     @property

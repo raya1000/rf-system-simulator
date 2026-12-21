@@ -1,0 +1,210 @@
+{
+  "format": "schemcap-circuit",
+  "version": 1,
+  "title": "SSB link: two-tone audio on 14.2 MHz USB",
+  "ground": "0",
+  "nets": [
+    "0",
+    "ANT",
+    "AUDIO",
+    "DET",
+    "M1",
+    "M2",
+    "MSG",
+    "RFA",
+    "RFF",
+    "TX"
+  ],
+  "elements": [
+    {
+      "refdes": "V1",
+      "type": "vsin",
+      "pins": [
+        {
+          "number": 1,
+          "name": "+",
+          "net": "M1"
+        },
+        {
+          "number": 2,
+          "name": "-",
+          "net": "0"
+        }
+      ],
+      "props": {
+        "freq": "700",
+        "amplitude": "0.5"
+      }
+    },
+    {
+      "refdes": "V2",
+      "type": "vsin",
+      "pins": [
+        {
+          "number": 1,
+          "name": "+",
+          "net": "M2"
+        },
+        {
+          "number": 2,
+          "name": "-",
+          "net": "0"
+        }
+      ],
+      "props": {
+        "freq": "1900",
+        "amplitude": "0.5"
+      }
+    },
+    {
+      "refdes": "C1",
+      "type": "combiner",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in1",
+          "net": "M1"
+        },
+        {
+          "number": 2,
+          "name": "in2",
+          "net": "M2"
+        },
+        {
+          "number": 3,
+          "name": "out",
+          "net": "MSG"
+        }
+      ],
+      "props": {}
+    },
+    {
+      "refdes": "MOD1",
+      "type": "ssb_mod",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "MSG"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "TX"
+        }
+      ],
+      "props": {
+        "fc": "14.2M",
+        "power": "-10",
+        "sideband": "usb"
+      }
+    },
+    {
+      "refdes": "AT1",
+      "type": "attenuator",
+      "pins": [
+        {
+          "number": 1,
+          "name": "1",
+          "net": "TX"
+        },
+        {
+          "number": 2,
+          "name": "2",
+          "net": "ANT"
+        },
+        {
+          "number": 3,
+          "name": "gnd",
+          "net": "0"
+        }
+      ],
+      "props": {
+        "db": "70"
+      }
+    },
+    {
+      "refdes": "X1",
+      "type": "bpf",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "ANT"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "RFF"
+        }
+      ],
+      "props": {
+        "f0": "14.20165M",
+        "bw": "2.7k",
+        "order": "6"
+      }
+    },
+    {
+      "refdes": "A1",
+      "type": "rf_amp",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "RFF"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "RFA"
+        }
+      ],
+      "props": {
+        "gain": "40",
+        "nf": "3",
+        "oip3": "30"
+      }
+    },
+    {
+      "refdes": "D1",
+      "type": "product_det",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "RFA"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "DET"
+        }
+      ],
+      "props": {
+        "fc": "14.2M"
+      }
+    },
+    {
+      "refdes": "X2",
+      "type": "lpf",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "DET"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "AUDIO"
+        }
+      ],
+      "props": {
+        "f0": "3k",
+        "order": "4"
+      }
+    }
+  ],
+  "directives": ".sim fs=100k tstop=200m settle=50m noise=1",
+  "modelFiles": []
+}

@@ -50,7 +50,7 @@ def _path_to(result: Result, net: str) -> list[tuple[str, str, str]]:
         blk = g.blocks[ref]
         in_nets = [p.net for p in blk.element.pins if blk.pin_role(p.name) == IN and p.net != g.netlist.ground]
         path.append((ref, in_nets[0] if in_nets else "", net))
-        if not in_nets:
+        if not in_nets or hasattr(blk, "frequencies"):  # a source or modulator starts the RF chain
             break
         net = in_nets[0]
     return list(reversed(path))
@@ -68,10 +68,18 @@ def _lo_freq(result: Result, ref: str) -> float | None:
 def cascade(result: Result, output_net: str | None = None) -> list[Stage]:
     g = result.graph
     if output_net is None:
-        outs = g.output_nets()
-        if not outs:
-            return []
-        output_net = outs[-1]
+        from .blocks.modulation import Demodulator
+
+        demods = [b for r, b in g.blocks.items() if isinstance(b, Demodulator) and r in g.order]
+        if demods:
+            # the RF chain ends at the first demodulator's input
+            first = min(demods, key=lambda b: g.order.index(b.refdes))
+            output_net = next(p.net for p in first.element.pins if first.pin_role(p.name) == IN)
+        else:
+            outs = g.output_nets()
+            if not outs:
+                return []
+            output_net = outs[-1]
     path = _path_to(result, output_net)
     if not path:
         return []
@@ -105,7 +113,13 @@ def cascade(result: Result, output_net: str | None = None) -> list[Stage]:
             continue
         p_in = result.nets[in_net].power_dbm(freqs[i - 1])
         gain = p_out - p_in
-        nf = blk.nf_db(freqs[i - 1])
+        if not math.isfinite(gain):
+            break
+        from .blocks.filters import AnalogFilter
+
+        # a passive filter's NF is its loss; use the measured loss, which accounts for
+        # signals sitting off the carrier key (SSB, wide modulation)
+        nf = max(0.0, -gain) if isinstance(blk, AnalogFilter) else blk.nf_db(freqs[i - 1])
         ip3 = blk.iip3_dbm()
         f_lin = 10 ** (nf / 10)
         cum_f_lin += (f_lin - 1) / cum_g_lin

@@ -60,8 +60,14 @@ def settings_from(netlist: Netlist, **overrides) -> Settings:
     s = Settings()
     if "fs" in opts:
         s.fs = parse_value(opts["fs"])
+        s.fs_given = True
     if "tstop" in opts:
         s.tstop = parse_value(opts["tstop"])
+        s.tstop_given = True
+    if "settle" in opts:
+        s.settle = parse_value(opts["settle"])
+    if "mode" in opts:
+        s.mode = opts["mode"].lower()
     if "noise" in opts:
         s.noise = opts["noise"].lower() not in ("0", "off", "false", "no")
     if "seed" in opts:
@@ -75,6 +81,10 @@ def settings_from(netlist: Netlist, **overrides) -> Settings:
     for k, v in overrides.items():
         if v is not None:
             setattr(s, k, v)
+            if k in ("fs", "tstop"):
+                setattr(s, f"{k}_given", True)
+    if s.mode not in ("envelope", "passband"):
+        raise ValueError(f"unknown mode {s.mode!r}; use envelope or passband")
     return s
 
 
@@ -139,17 +149,18 @@ class Result:
     def signal(self, net: str) -> Signal:
         return self.nets[net]
 
-    def tone_dbm(self, net: str, f: float, start: float = 0.0) -> float:
+    def tone_dbm(self, net: str, f: float, start: float | None = None) -> float:
         """Power of a single spectral line at absolute frequency ``f`` (flat-top window).
 
-        ``start`` skips the first part of the record, for example a filter's settling time.
+        ``start`` skips the first part of the record, for example a filter's settling
+        time; by default the ``settle`` setting is skipped.
         """
         from .plots import tone_power_dbm
 
-        return tone_power_dbm(self.nets[net], f, start)
+        return tone_power_dbm(self.nets[net], f, self.settings.settle if start is None else start)
 
     def report(self, min_dbm: float = -200.0) -> str:
-        lines = [f"Envelope fs = {self.settings.fs:g} Hz, {self.settings.n} samples, "
+        lines = [f"{self.settings.mode.capitalize()} mode, fs = {self.settings.fs:g} Hz, {self.settings.n} samples, "
                  f"noise {'on' if self.settings.noise else 'off'}"]
         lines += self.notes
         for net in self.graph.nets_in_order():
@@ -176,13 +187,31 @@ def plan(graph: Graph, settings: Settings) -> list[str]:
         if hasattr(blk, "frequencies"):
             src_f.extend(blk.frequencies())
     f_top = max(src_f, default=0.0)
+    mult = 1
+    for blk in graph.blocks.values():
+        mult = max(mult, blk.max_harmonic())
+    n_mixers = sum(1 for b in graph.blocks.values() if b.type_name == "mixer")
+    f_span = f_top * (mult + n_mixers + 1)
+    if settings.mode == "passband":
+        auto_fs = float(f"{2.5 * max(f_span, 1.0):.2g}")
+        if not settings.fs_given:
+            settings.fs = auto_fs
+        elif settings.fs < 2.2 * f_top:
+            notes.append(f"planner: fs = {settings.fs:g} Hz cannot sample {f_top:g} Hz directly; "
+                         f"raised to {auto_fs:g} Hz")
+            settings.fs = auto_fs
+        if not settings.tstop_given:
+            settings.tstop = 10e-6
+        elif settings.n > 5_000_000:
+            notes.append(f"planner: tstop = {settings.tstop:g} s needs {settings.n} samples per net; "
+                         "shortened to 10 us")
+            settings.tstop = 10e-6
+        notes.append(f"planner: direct passband mode, fs = {settings.fs / 1e6:g} MS/s, "
+                     f"{settings.n} samples; content above {settings.fs / 2e6:g} MHz aliases")
     if not settings.fmax:
-        mult = 1
-        for blk in graph.blocks.values():
-            mult = max(mult, blk.max_harmonic())
-        n_mixers = sum(1 for b in graph.blocks.values() if b.type_name == "mixer")
-        settings.fmax = f_top * (mult + n_mixers + 1) + settings.fs
-        notes.append(f"planner: carriers above {settings.fmax / 1e6:g} MHz are dropped")
+        settings.fmax = f_span + settings.fs
+        if settings.mode == "envelope":
+            notes.append(f"planner: carriers above {settings.fmax / 1e6:g} MHz are dropped")
     close = sorted(set(src_f))
     for a, b in zip(close, close[1:]):
         if 0 < b - a < 0.4 * settings.fs:

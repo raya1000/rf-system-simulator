@@ -54,8 +54,25 @@ class Mixer(Block):
             if p_lo < self.num("plo") - 3:
                 self.warn(f"LO drive {p_lo:.1f} dBm is more than 3 dB below plo={self.num('plo'):g} dBm")
             b = lo.comps[f_lo]
-            u = b / np.maximum(np.abs(b), 1e-30)
             g = db_to_voltage_ratio(self.num("gain"))
+            if f_lo == 0.0:
+                # direct passband: the LO is a real waveform. Normalize it to a unit
+                # cosine c = cos(theta) and use Chebyshev polynomials T_n(c) = cos(n theta)
+                # for its odd harmonics, so the product stays band-limited.
+                lo_real = b.real
+                c = np.clip(lo_real / max(np.sqrt(2 * np.mean(lo_real**2)), 1e-30), -1.0, 1.0)
+                drive = np.zeros_like(c)
+                for h in range(1, int(self.num("lo_order")) + 1, 2):
+                    coef = np.zeros(h + 1)
+                    coef[h] = (-1) ** ((h - 1) // 2) / h
+                    drive += np.polynomial.chebyshev.chebval(c, coef)
+                for f_rf, a in rf.comps.items():
+                    real_rf = a.real if f_rf == 0.0 else np.real(a * np.exp(2j * np.pi * f_rf * rf.t))
+                    out.add(0.0, 2 * g * real_rf * drive)
+                out.merge(lo, db_to_voltage_ratio(-self.num("lo_if")))
+                out.merge(inputs["RF"], db_to_voltage_ratio(-self.num("rf_if")))
+                return {"IF": out}
+            u = b / np.maximum(np.abs(b), 1e-30)
             for h in range(1, int(self.num("lo_order")) + 1, 2):
                 w = g * (-1) ** ((h - 1) // 2) / h
                 uh = u**h

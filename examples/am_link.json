@@ -1,0 +1,187 @@
+{
+  "format": "schemcap-circuit",
+  "version": 1,
+  "title": "AM link: 1 kHz tone on 10 MHz",
+  "ground": "0",
+  "nets": [
+    "0",
+    "AC",
+    "ANT",
+    "AUDIO",
+    "DET",
+    "MSG",
+    "RFA",
+    "RFF",
+    "TX"
+  ],
+  "elements": [
+    {
+      "refdes": "V1",
+      "type": "vsin",
+      "pins": [
+        {
+          "number": 1,
+          "name": "+",
+          "net": "MSG"
+        },
+        {
+          "number": 2,
+          "name": "-",
+          "net": "0"
+        }
+      ],
+      "props": {
+        "freq": "1k",
+        "amplitude": "1"
+      }
+    },
+    {
+      "refdes": "MOD1",
+      "type": "am_mod",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "MSG"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "TX"
+        }
+      ],
+      "props": {
+        "fc": "10M",
+        "power": "-20",
+        "index": "0.8"
+      }
+    },
+    {
+      "refdes": "AT1",
+      "type": "attenuator",
+      "pins": [
+        {
+          "number": 1,
+          "name": "1",
+          "net": "TX"
+        },
+        {
+          "number": 2,
+          "name": "2",
+          "net": "ANT"
+        },
+        {
+          "number": 3,
+          "name": "gnd",
+          "net": "0"
+        }
+      ],
+      "props": {
+        "db": "60"
+      }
+    },
+    {
+      "refdes": "X1",
+      "type": "bpf",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "ANT"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "RFF"
+        }
+      ],
+      "props": {
+        "f0": "10M",
+        "bw": "20k",
+        "order": "4"
+      }
+    },
+    {
+      "refdes": "A1",
+      "type": "rf_amp",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "RFF"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "RFA"
+        }
+      ],
+      "props": {
+        "gain": "30",
+        "nf": "3",
+        "oip3": "30"
+      }
+    },
+    {
+      "refdes": "D1",
+      "type": "envelope_det",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "RFA"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "DET"
+        }
+      ],
+      "props": {
+        "fc": "10M"
+      }
+    },
+    {
+      "refdes": "X2",
+      "type": "hpf",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "DET"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "AC"
+        }
+      ],
+      "props": {
+        "f0": "100",
+        "order": "2"
+      }
+    },
+    {
+      "refdes": "X3",
+      "type": "lpf",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "AC"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "AUDIO"
+        }
+      ],
+      "props": {
+        "f0": "5k",
+        "order": "4"
+      }
+    }
+  ],
+  "directives": ".sim fs=100k tstop=200m settle=50m noise=1",
+  "modelFiles": []
+}

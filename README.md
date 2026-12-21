@@ -124,9 +124,12 @@ play(fm.signal("AUDIO"))
 | `fm_det` | Discriminator | `fc`, `deviation` (Hz per output volt), `gain` |
 | `pm_det` | Phase detector | `fc`, `sensitivity`, `gain` |
 
-A message source is a `vsin` with `amplitude` in volts. Every block's input pin
-is `in` and output pin `out`, except `combiner` (`in1`, `in2`, ..., `out`) and
-the sources (`+`, `-`). These all need symbols in schematic-capture.
+A message source is a `vsin` with `amplitude` in volts. Pin names follow the
+schematic-capture symbols: `in` and `out` for most blocks, `in`, `lo`, `out` for
+the mixer, `in1`, `in2`, ... `out` for combiners, and `+`, `-` for sources. The
+older spellings (`RF`, `LO`, `IF` on the mixer; `1`, `2`, `gnd` on the
+attenuator) are still accepted. Yes/no parameters such as `loop` take
+`true`/`false` or `1`/`0`.
 
 New blocks subclass `rfsim.blocks.Block`, declare `ports`, and register with
 `@register("type_name")`.

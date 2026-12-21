@@ -25,6 +25,7 @@ class Mixer(Block):
     """
 
     ports = {"RF": IN, "LO": LO, "IF": OUT}
+    aliases = {"in": "RF", "rf": "RF", "lo": "LO", "out": "IF", "if": "IF"}
     defaults = {"gain": 0.0, "nf": 0.0, "plo": 7.0, "iip3": float("inf"), "iip2": float("inf"),
                 "lo_rf": float("inf"), "lo_if": float("inf"), "rf_if": float("inf"), "lo_order": 1}
 

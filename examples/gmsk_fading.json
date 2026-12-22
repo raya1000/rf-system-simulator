@@ -1,0 +1,75 @@
+{
+  "format": "schemcap-circuit",
+  "version": 1,
+  "title": "GMSK at 150 MHz through a Rician fading channel",
+  "ground": "0",
+  "nets": [
+    "DATA",
+    "RX",
+    "TX"
+  ],
+  "elements": [
+    {
+      "refdes": "U1",
+      "type": "dig_mod",
+      "pins": [
+        {
+          "number": 1,
+          "name": "out",
+          "net": "TX"
+        }
+      ],
+      "props": {
+        "scheme": "gmsk",
+        "fc": "150M",
+        "power": "0",
+        "symbol_rate": "4800",
+        "bt": "0.3"
+      }
+    },
+    {
+      "refdes": "X1",
+      "type": "channel",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "TX"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "RX"
+        }
+      ],
+      "props": {
+        "loss": "60",
+        "ebn0": "20",
+        "bit_rate": "4800",
+        "freq_offset": "25",
+        "fading": "rician",
+        "doppler": "10",
+        "k_factor": "6"
+      }
+    },
+    {
+      "refdes": "U2",
+      "type": "dig_demod",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "RX"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "DATA"
+        }
+      ],
+      "props": {}
+    }
+  ],
+  "directives": ".sim fs=48k tstop=2 noise=0",
+  "modelFiles": []
+}

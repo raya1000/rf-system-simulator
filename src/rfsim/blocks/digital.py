@@ -1,0 +1,269 @@
+"""Digital modulator, demodulator (measurement receiver) and channel blocks."""
+
+from __future__ import annotations
+
+import dataclasses
+import zlib
+
+import numpy as np
+
+from .. import digital as dg
+from ..dsp import Delay
+from ..signal import Signal, thermal_noise
+from ..units import KT0, dbm_to_vpeak, parse_value
+from .base import IN, OUT, Block, register
+from .modulation import Demodulator
+
+SHAPING_PARAMS = ("scheme", "symbol_rate", "pulse", "alpha", "span", "bt", "h", "data", "data_seed")
+
+
+class DigitalParams:
+    """Shared reading of the scheme and shaping parameters."""
+
+    def scheme(self) -> dg.Scheme:
+        return dg.scheme(self.text("scheme", "qpsk"))
+
+    def shaping(self) -> dg.Shaping:
+        sch = self.scheme()
+        d = dg.SCHEME_DEFAULTS[sch.name]
+        pulse = self.text("pulse", "") or d["pulse"]
+        span = int(self.num("span", 16 if pulse == "rrc" else 4))
+        return dg.Shaping(sch, pulse, self.num("alpha", 0.35), span,
+                          self.num("bt", d.get("bt", 0.3)), self.num("h", d.get("h", 1.0)))
+
+    def symbol_rate(self) -> float:
+        return self.num("symbol_rate", 1200.0)
+
+    def data(self) -> tuple[str, int]:
+        return self.text("data", "prbs15"), int(self.num("data_seed", 1))
+
+
+@register("dig_mod")
+class DigitalModulator(DigitalParams, Block):
+    """Digital modulator with a built-in data source.
+
+    ``scheme``: bpsk, qpsk, 8psk, 16qam, 64qam, ook, 2fsk, 4fsk, msk, gmsk, gfsk.
+    ``power`` is the average power in dBm at carrier ``fc``. ``data`` is
+    prbs7/9/11/15/20/23/31 or random. Shaping: ``pulse`` (rrc or rect for
+    linear schemes, rect or gauss for FSK), ``alpha``, ``span``, ``bt``, and
+    modulation index ``h`` for FSK (deviation of the outer tone = h Rs/2 x 3 for 4FSK).
+    """
+
+    ports = {"out": OUT}
+    defaults = {"power": 0.0, "fc": 10e6, "phase": 0.0}
+
+    def __init__(self, element, settings):
+        super().__init__(element, settings)
+        sch = self.scheme()
+        symbols, _ = dg.symbol_source(sch, *self.data())
+        self.synth = dg.Synthesizer(self.shaping(), self.symbol_rate(), symbols)
+        if settings.fs / self.symbol_rate() < 4:
+            self.warn(f"only {settings.fs / self.symbol_rate():.2f} samples per symbol; 4 or more advised")
+
+    def frequencies(self):
+        return [self.num("fc")]
+
+    def process(self, inputs):
+        s = self.settings
+        out = Signal(s.fs, self.n, s.z0, self.t0)
+        amp = dbm_to_vpeak(self.num("power"), s.z0) * np.exp(1j * np.deg2rad(self.num("phase")))
+        # times from whole sample numbers, so frames reproduce a single run exactly
+        t = (round(self.t0 * s.fs) + np.arange(self.n)) / s.fs
+        x = amp * self.synth.envelope(t)
+        rng = s.noise_rng()
+        if rng is not None:
+            x = x + thermal_noise(self.n, KT0 * s.fs, s.z0, rng)
+        out.add(self.num("fc"), x)
+        return {"out": out}
+
+
+@register("dig_demod")
+class DigitalDemodulator(DigitalParams, Demodulator):
+    """Measurement receiver for ``dig_mod`` signals (like a vector signal analyser).
+
+    Scheme and shaping parameters left blank are copied from the ``dig_mod``
+    upstream. ``fc`` picks the carrier (default: the strongest). Timing,
+    carrier phase and frequency come from the record itself with the known
+    data as reference (ideal, data-aided synchronisation; no tracking loops).
+    Results: EVM, frequency offset, BER, constellation and eye. The output
+    pin carries the recovered data as 0/1 V NRZ.
+    """
+
+    defaults = {"f_low": 100.0}
+
+    def __init__(self, element, settings):
+        super().__init__(element, settings)
+        self._buf: list[np.ndarray] = []
+        self._full: Signal | None = None
+        self.measurement: dg.Measurement | None = None
+
+    def link(self, graph) -> None:
+        """Copy unset scheme parameters from the nearest dig_mod upstream."""
+        self.element = dataclasses.replace(self.element, props=dict(self.element.props))
+        net = self.pin_net("in")
+        seen = set()
+        while net in graph.driver and net not in seen:
+            seen.add(net)
+            ref, _ = graph.driver[net]
+            blk = graph.blocks[ref]
+            if isinstance(blk, DigitalModulator):
+                for name in SHAPING_PARAMS:
+                    if not self.has(name) and blk.has(name):
+                        self.element.props[name] = blk.element.props[name]
+                return
+            ins = [p.net for p in blk.element.pins if blk.pin_role(p.name) == IN]
+            if not ins:
+                return
+            net = ins[0]
+
+    def process(self, inputs):
+        s = self.settings
+        sig = inputs["in"]
+        self._buf.append(self.carrier(sig))
+        last = self.t0 * s.fs + self.n >= s.n - 0.5
+        out = sig.empty_like()
+        if not last:
+            out.add(0.0, np.zeros(self.n))
+            return {"out": out}
+        z = np.concatenate(self._buf)
+        self._buf = []
+        start = int(round(s.settle * s.fs))
+        _, labels = dg.symbol_source(self.scheme(), *self.data())
+        self.measurement, data = dg.receive(z, s.fs, self.symbol_rate(), self.shaping(), labels, start, self.refdes)
+        if not self.measurement.ok:
+            self.warn(self.measurement.note)
+        full = Signal(s.fs, len(z), s.z0, 0.0)
+        full.add(0.0, data)
+        if len(z) != self.n:
+            self._full = full
+        out.add(0.0, data[-self.n:])
+        return {"out": out}
+
+    def finish(self) -> dict[str, Signal]:
+        """Whole-record output when the run used frames."""
+        return {"out": self._full} if self._full is not None else {}
+
+
+def _paths(text: str) -> list[tuple[float, float]]:
+    """``"0:0, 200u:-6"`` -> [(delay s, gain dB), ...]."""
+    out = []
+    for part in text.replace(";", ",").split(","):
+        part = part.strip()
+        if part:
+            d, g = part.split(":")
+            out.append((parse_value(d), parse_value(g)))
+    return out
+
+
+@register("channel")
+class Channel(Block):
+    """Propagation channel: loss, AWGN, frequency offset, multipath and fading.
+
+    ``loss`` dB; with thermal noise on, the loss adds kT0 (1 - 1/L) like a pad.
+    Extra noise: ``ebn0`` (dB, with ``bit_rate``) or ``cn0`` (dB-Hz),
+    set against the input power measured in the first frame. Channel noise is
+    an impairment, so it is added even when thermal noise is off.
+    ``freq_offset`` Hz (Doppler or oscillator error), ``phase`` degrees.
+    ``paths``: "delay:gain_dB, ..." for static multipath (delays rounded to
+    whole samples); ``fading`` none, rayleigh or rician on every path, with
+    ``doppler`` (max Doppler, Hz) and ``k_factor`` (Rician, dB).
+    """
+
+    ports = {"in": IN, "out": OUT}
+    defaults = {"loss": 0.0, "freq_offset": 0.0, "phase": 0.0, "doppler": 1.0, "k_factor": 6.0,
+                "fading": "none", "paths": "", "bit_rate": 0.0}
+
+    def __init__(self, element, settings):
+        super().__init__(element, settings)
+        base = zlib.crc32(self.refdes.encode())
+        self._rng = np.random.default_rng([settings.seed, base])
+        paths = _paths(self.text("paths")) or [(self.num("delay", 0.0), 0.0)]
+        self._paths = []
+        for i, (dly, gdb) in enumerate(paths):
+            ns = int(round(dly * settings.fs))
+            if dly and abs(ns - dly * settings.fs) > 0.05:
+                self.warn(f"path delay {dly:g} s rounded to {ns} samples")
+            r = np.random.default_rng([settings.seed, base, i + 1])
+            self._paths.append({"samples": ns, "delay": dly, "gain": 10 ** (gdb / 20), "delays": {},
+                                "fade": self._fader(r)})
+        self._n0 = None  # noise density, W/Hz, fixed after the first frame
+
+    def _fader(self, r):
+        kind = self.text("fading").lower()
+        if kind in ("", "none"):
+            return None
+        if kind not in ("rayleigh", "rician"):
+            raise ValueError(f"{self.refdes}: fading must be none, rayleigh or rician")
+        n = 32
+        alpha = r.uniform(0, 2 * np.pi, n)
+        phi = r.uniform(0, 2 * np.pi, n)
+        fd = self.num("doppler")
+        k = 10 ** (self.num("k_factor") / 10) if kind == "rician" else 0.0
+        theta0 = r.uniform(0, 2 * np.pi)
+
+        def h(t):
+            scat = np.exp(1j * (2 * np.pi * fd * t[:, None] * np.cos(alpha)[None, :] + phi[None, :])).sum(axis=1)
+            scat /= np.sqrt(n)
+            los = np.exp(2j * np.pi * fd * np.cos(theta0) * t)
+            return np.sqrt(k / (k + 1)) * los + np.sqrt(1 / (k + 1)) * scat
+
+        return h
+
+    def _power_gain(self) -> float:
+        """Average power gain: loss and path gains (fading averages to 1)."""
+        return 10 ** (-self.num("loss") / 10) * sum(p["gain"] ** 2 for p in self._paths)
+
+    def budget_gain_db(self) -> float:
+        return 10 * np.log10(self._power_gain())
+
+    def nf_db(self, f):
+        return max(0.0, -self.budget_gain_db())
+
+    def process(self, inputs):
+        s = self.settings
+        sig = inputs["in"]
+        out = sig.empty_like()
+        t = sig.t
+        g = 10 ** (-self.num("loss") / 20) * np.exp(1j * np.deg2rad(self.num("phase")))
+        rot = np.exp(2j * np.pi * self.num("freq_offset") * t)
+        for fc, x in sig.comps.items():
+            y = np.zeros(sig.n, dtype=complex)
+            for p in self._paths:
+                if fc not in p["delays"]:
+                    p["delays"][fc] = Delay(p["samples"])
+                xd = p["delays"][fc](x) * p["gain"] * np.exp(-2j * np.pi * fc * p["delay"])
+                if p["fade"] is not None:
+                    xd = xd * p["fade"](t)
+                y += xd
+            out.comps[fc] = g * y * (rot if fc else 1.0)
+        if self._n0 is None:
+            self._n0 = self._noise_density(sig, self._power_gain())
+        rng = s.noise_rng()
+        gp = self._power_gain()
+        if rng is not None and gp < 1:
+            # a lossy path at T0 brings the noise floor back up to kT0, like a pad
+            for fc in out.comps:
+                out.comps[fc] = out.comps[fc] + thermal_noise(sig.n, KT0 * (1 - gp) * s.fs, s.z0, rng)
+        if self._n0:
+            for fc in list(out.comps) or [0.0]:
+                if fc not in out.comps:
+                    out.comps[fc] = np.zeros(sig.n, dtype=complex)
+                out.comps[fc] = out.comps[fc] + thermal_noise(sig.n, self._n0 * s.fs, s.z0, self._rng)
+        return {"out": out}
+
+    def _noise_density(self, sig: Signal, power_gain: float) -> float:
+        if self.has("cn0"):
+            ratio = 10 ** (self.num("cn0") / 10)
+        elif self.has("ebn0"):
+            rb = self.num("bit_rate")
+            if rb <= 0:
+                raise ValueError(f"{self.refdes}: ebn0 needs bit_rate (bits per second)")
+            ratio = 10 ** (self.num("ebn0") / 10) * rb
+        else:
+            return 0.0
+        fc = sig.strongest()
+        c = sig.power_w(fc) * power_gain if fc is not None else 0.0
+        if c <= 0:
+            self.warn("no input signal to set the noise level against")
+            return 0.0
+        return c / ratio

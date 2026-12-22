@@ -5,9 +5,13 @@ Python RF system simulator driven by block diagrams from
 the `schemcap-circuit` JSON the editor exports, runs behavioral blocks, and
 shows every net in the time and frequency domain, plus an RF cascade budget.
 
-Status: analog modulation phase. AM, DSB, SSB, FM and PM modulators and
-demodulators, WAV audio in and out, and a direct passband mode, on top of the
-core RF engine: intermodulation, harmonics and LO spurs across all carriers,
+Status: digital modulation phase. PSK, QAM, OOK and FSK-family modulators
+with a built-in PRBS data source, a measurement receiver that reports EVM,
+frequency offset and BER with constellation and eye plots, a channel block
+(path loss, AWGN by Eb/N0, Doppler, multipath, Rayleigh and Rician fading),
+and BER sweeps against theory. Earlier phases: AM, DSB, SSB, FM and PM
+modulators and demodulators, WAV audio in and out, a direct passband mode,
+and the core RF engine: intermodulation, harmonics and LO spurs across all carriers,
 causal filters with real settling time, frames, thermal noise from every lossy
 block, a frequency planner, and an RF budget with noise density and SNR.
 
@@ -17,7 +21,12 @@ block, a frequency planner, and an RF budget with noise density and SNR.
 
 ![FM link: 100 MHz to 10.7 MHz IF, discriminator and audio](docs/fm_link_signal_train.png)
 
-More plots: [AM link](docs/am_link_signal_train.png),
+![QPSK link at 145 MHz: constellation and eyes at the receiver](docs/qpsk_link_digital.png)
+
+![BER of QPSK against Eb/N0, with the AWGN theory curve](docs/qpsk_ber_ber.png)
+
+More plots: [GMSK through Rician fading](docs/gmsk_fading_digital.png),
+[QPSK link signal train](docs/qpsk_link_signal_train.png), [AM link](docs/am_link_signal_train.png),
 [SSB link](docs/ssb_link_signal_train.png),
 [sample downconverter in direct passband mode](docs/simple_rx_passband_signal_train.png).
 
@@ -32,6 +41,8 @@ rfsim run examples/two_tone_amp.json     # two-tone IM3 test on an amplifier
 rfsim run examples/fm_link.json --wav AUDIO   # writes results/fm_link_AUDIO.wav
 rfsim run examples/ssb_link.json --play AUDIO # listen (winsound on Windows)
 rfsim run examples/simple_rx.json --mode passband   # real RF waveform at 1.2 GS/s
+rfsim run examples/qpsk_link.json         # also writes results/qpsk_link_digital.png
+rfsim ber examples/qpsk_ber.json --set X1.ebn0=0:1:10   # BER table and curve vs theory
 pytest
 ```
 
@@ -53,6 +64,14 @@ from rfsim.audio import save_wav, play
 fm = rfsim.run("examples/fm_link.json")
 save_wav(fm.signal("AUDIO"), "fm.wav")
 play(fm.signal("AUDIO"))
+
+q = rfsim.run("examples/qpsk_link.json")
+m = q.measurements["U2"]                  # EVM, MER, BER, frequency offset, eye, constellation
+print(m.summary(), m.ber, m.mer_db)
+
+from rfsim.sweep import ber_curve, format_ber
+scheme, points = ber_curve("examples/qpsk_ber.json", "X1.ebn0", [0, 2, 4, 6, 8])
+print(format_ber("X1.ebn0", points))
 ```
 
 ## How it works
@@ -123,6 +142,9 @@ play(fm.signal("AUDIO"))
 | `product_det` | Re{envelope · e^(−j·phase)}; BFO offset shifts pitch | `fc` (BFO), `phase`, `gain` |
 | `fm_det` | Discriminator | `fc`, `deviation` (Hz per output volt), `gain` |
 | `pm_det` | Phase detector | `fc`, `sensitivity`, `gain` |
+| `dig_mod` | Digital modulator with built-in data (pin `out`) | `scheme`, `fc`, `power` (average dBm), `symbol_rate`, `pulse`, `alpha`, `span`, `bt`, `h`, `data`, `data_seed`, `phase` |
+| `dig_demod` | Measurement receiver (pins `in`, `out`) | `fc` (default: strongest carrier); scheme parameters copied from the `dig_mod` upstream unless set |
+| `channel` | Propagation channel (pins `in`, `out`) | `loss`, `ebn0` + `bit_rate` or `cn0`, `freq_offset`, `phase`, `delay`, `paths`, `fading` (none, rayleigh, rician), `doppler`, `k_factor` |
 
 A message source is a `vsin` with `amplitude` in volts. Pin names follow the
 schematic-capture symbols: `in` and `out` for most blocks, `in`, `lo`, `out` for
@@ -133,6 +155,39 @@ attenuator) are still accepted. Yes/no parameters such as `loop` take
 
 New blocks subclass `rfsim.blocks.Block`, declare `ports`, and register with
 `@register("type_name")`.
+
+## Digital modulation
+
+`dig_mod` schemes: `bpsk`, `qpsk`, `8psk`, `16qam`, `64qam`, `ook` (linear,
+Gray coded, `pulse` = `rrc` with roll-off `alpha` and length `span` symbols,
+default 0.35 and 16, or `rect`), and `2fsk`, `4fsk`, `msk`, `gmsk`, `gfsk`
+(continuous phase, modulation index `h`, `pulse` = `rect` or `gauss` with
+`bt`). Defaults: `h` = 1 for 2FSK/4FSK, 0.5 for MSK, GMSK (`bt` 0.3) and GFSK
+(`bt` 0.5). The outer tone of an FSK signal sits at h · Rs / 2 (x 3 for 4FSK).
+`data` is `prbs7`, `prbs9`, `prbs11`, `prbs15` (default), `prbs20`, `prbs23`,
+`prbs31` or `random`. Any ratio of `fs` to `symbol_rate` works; 8 or more
+samples per symbol is a good choice.
+
+`dig_demod` behaves like a vector signal analyser with ideal, data-aided
+synchronisation: it regenerates the known data, finds timing (Oerder-Meyr),
+delay, carrier phase and frequency offset from the record, and has no tracking
+loops. PSK, QAM and OOK use a matched filter and coherent decisions; 2FSK and
+4FSK use non-coherent tone detection; MSK, GMSK and GFSK use a discriminator
+(differential) detector, a few dB worse than coherent. It reports EVM and MER
+(linear), deviation (FSK), frequency offset and BER, skipping `settle`. Its
+`out` pin carries the recovered bits as 0/1 V NRZ. `rfsim run` saves the
+constellation and eye diagrams as `*_digital.png`.
+
+`channel` noise is set by `ebn0` (with `bit_rate`) or `cn0` against the
+average received power, and is added even with thermal noise off. With
+thermal noise on, the channel's loss also adds kT0 (1 - 1/L), like a pad.
+`paths` takes `delay:gain_dB` pairs, for example `0:0, 250u:-6`; each path
+gets the carrier phase of its delay and, with `fading`, its own fading.
+
+`rfsim ber diagram.json --set X1.ebn0=0:1:10` reruns the diagram for each
+value and prints and plots BER, with the AWGN theory curve when the swept
+parameter is `ebn0`. The simulated BER matches theory within statistics for
+BPSK, QPSK, 8PSK, 16QAM, 64QAM, OOK and non-coherent 2FSK/4FSK.
 
 ## Simulation settings
 
@@ -157,6 +212,10 @@ as usual.
   with no carrier on the net are not modeled.
 - No PLL, AGC or carrier-recovery loops yet (deferred), and detectors are
   ideal (no diode curve or limiter model).
-- No digital modulation and no PySide6 viewer yet. These follow the roadmap in
-  the architecture proposal.
+- Digital receivers synchronise ideally from the known data. There is no
+  blind carrier or timing recovery, no coding or framing, and `dig_mod` has
+  no external data input yet.
+- Channel delays are rounded to whole samples, and a frequency offset is not
+  applied in direct passband mode.
+- No PySide6 viewer yet. It follows the roadmap in the architecture proposal.
 - The RF budget runs in envelope mode only.

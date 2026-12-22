@@ -5,7 +5,9 @@ Python RF system simulator driven by block diagrams from
 the `schemcap-circuit` JSON the editor exports, runs behavioral blocks, and
 shows every net in the time and frequency domain, plus an RF cascade budget.
 
-Status: digital modulation phase. PSK, QAM, OOK and FSK-family modulators
+Status: viewer phase. A PySide6 results window with a clickable block
+diagram, time, spectrum, budget, constellation and eye panes, and re-run on
+save (see [Viewer window](#viewer-window)). Before that, digital modulation: PSK, QAM, OOK and FSK-family modulators
 with a built-in PRBS data source, a measurement receiver that reports EVM,
 frequency offset and BER with constellation and eye plots, a channel block
 (path loss, AWGN by Eb/N0, Doppler, multipath, Rayleigh and Rician fading),
@@ -44,6 +46,43 @@ rfsim run examples/simple_rx.json --mode passband   # real RF waveform at 1.2 GS
 rfsim run examples/qpsk_link.json         # also writes results/qpsk_link_digital.png
 rfsim ber examples/qpsk_ber.json --set X1.ebn0=0:1:10   # BER table and curve vs theory
 pytest
+```
+
+### Viewer window
+
+```bash
+pip install -e .[viewer]                 # PySide6 + pyqtgraph
+rfsim view examples/qpsk_link.json       # Windows: .venv\Scripts\rfsim view examples\qpsk_link.json
+rfsim view examples/simple_rx.json --net N004
+```
+
+![Viewer: diagram with clickable nets, constellation and eye](docs/viewer_qpsk_link.png)
+
+The viewer is a separate PySide6 window. The block diagram across the top is
+laid out automatically from the netlist (sources on the left); click any
+wire, block or net-list entry to show that net. Panes:
+
+- **Time**: I, Q and |x| of a carrier (or the baseband waveform), opening on
+  the last 2000 samples; zoom out with the mouse wheel for the whole record.
+  "RF waveform" rebuilds a few cycles of the real voltage.
+- **Spectrum**: every carrier group on the net, and the fine spectrum of the
+  chosen one (skipping `settle`).
+- **RF budget**: the cascade table. **Constellation and eye**: for each
+  `dig_demod`. **Report**: levels, measurements and warnings.
+
+The toolbar overrides `fs`, `tstop`, noise and mode for a run (F5). With
+"Re-run on save" on, the viewer simulates again whenever the JSON file
+changes, so re-exporting from schematic-capture refreshes it and keeps the
+selected net. "Export plots" writes the same PNGs as `rfsim run`.
+
+From schematic-capture, a Simulate command needs one call after it exports
+the JSON:
+
+```python
+from rfsim.viewer import launch, open_window
+
+launch(json_path)              # viewer in its own process; returns at once
+win = open_window(json_path)   # or: a separate window in schemcap's own QApplication
 ```
 
 From Python:
@@ -217,5 +256,6 @@ as usual.
   no external data input yet.
 - Channel delays are rounded to whole samples, and a frequency offset is not
   applied in direct passband mode.
-- No PySide6 viewer yet. It follows the roadmap in the architecture proposal.
+- The viewer lays the diagram out itself, because the JSON has no symbol
+  positions; it does not edit the diagram.
 - The RF budget runs in envelope mode only.

@@ -34,6 +34,16 @@ def main(argv=None) -> int:
     b.add_argument("--seed", type=int)
     b.add_argument("--out", default="results")
     b.add_argument("--no-plot", action="store_true")
+    v = sub.add_parser("view", help="open the results viewer window (needs rfsim[viewer])", add_help=False)
+    v.add_argument("rest", nargs=argparse.REMAINDER)
+    if argv is None:
+        import sys
+
+        argv = sys.argv[1:]
+    if argv and argv[0] == "view":
+        from .viewer import main as view_main
+
+        return view_main(argv[1:])
     args = ap.parse_args(argv)
     if args.cmd == "ber":
         return _ber(args)

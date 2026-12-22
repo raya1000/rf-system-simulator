@@ -118,11 +118,9 @@ def cascade(result: Result, output_net: str | None = None) -> list[Stage]:
             p_out = p_in + gain
         if not math.isfinite(gain):
             break
-        from .blocks.filters import AnalogFilter
-
         # a passive filter's NF is its loss; use the measured loss, which accounts for
         # signals sitting off the carrier key (SSB, wide modulation)
-        nf = max(0.0, -gain) if isinstance(blk, AnalogFilter) else blk.nf_db(freqs[i - 1])
+        nf = max(0.0, -gain) if blk.passive else blk.nf_db(freqs[i - 1])
         ip3 = blk.iip3_dbm()
         f_lin = 10 ** (nf / 10)
         cum_f_lin += (f_lin - 1) / cum_g_lin

@@ -31,6 +31,7 @@ class AnalogFilter(Block):
     ports = {"in": IN, "out": OUT}
     defaults = {"order": 3, "type": "Butterworth", "ripple": 0.5, "stopband": 60.0}
     btype = "lowpass"
+    passive = True
 
     def __init__(self, element, settings):
         super().__init__(element, settings)

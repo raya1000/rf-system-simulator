@@ -1,0 +1,81 @@
+{
+  "format": "schemcap-circuit",
+  "version": 1,
+  "title": "IF strip",
+  "ground": "0",
+  "nets": [
+    "0",
+    "N001",
+    "in",
+    "out"
+  ],
+  "elements": [
+    {
+      "refdes": "V1",
+      "type": "vsin",
+      "pins": [
+        {
+          "number": 1,
+          "name": "+",
+          "net": "in"
+        },
+        {
+          "number": 2,
+          "name": "-",
+          "net": "0"
+        }
+      ],
+      "props": {
+        "freq": "10.7M",
+        "power": "-50"
+      }
+    },
+    {
+      "refdes": "X1",
+      "type": "sparam2",
+      "pins": [
+        {
+          "number": 1,
+          "name": "1",
+          "net": "in"
+        },
+        {
+          "number": 2,
+          "name": "2",
+          "net": "N001"
+        },
+        {
+          "number": 3,
+          "name": "gnd",
+          "net": "0"
+        }
+      ],
+      "props": {
+        "file": "crystal_filter_10m7.s2p",
+        "z0": "50"
+      }
+    },
+    {
+      "refdes": "A1",
+      "type": "rf_amp",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "N001"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "out"
+        }
+      ],
+      "props": {
+        "gain": "30",
+        "nf": "4",
+        "oip3": "25"
+      }
+    }
+  ],
+  "directives": ".sim fs=100k tstop=50m settle=10m noise=1"
+}

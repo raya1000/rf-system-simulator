@@ -1,0 +1,120 @@
+{
+  "format": "schemcap-circuit",
+  "version": 1,
+  "title": "14.2 MHz receiver",
+  "ground": "0",
+  "nets": [
+    "0",
+    "ANT",
+    "IF1",
+    "IF2",
+    "IFOUT",
+    "LO"
+  ],
+  "elements": [
+    {
+      "refdes": "V1",
+      "type": "vsin",
+      "pins": [
+        {
+          "number": 1,
+          "name": "+",
+          "net": "ANT"
+        },
+        {
+          "number": 2,
+          "name": "-",
+          "net": "0"
+        }
+      ],
+      "props": {
+        "freq": "14.2M",
+        "power": "-80"
+      }
+    },
+    {
+      "refdes": "V2",
+      "type": "vsin",
+      "pins": [
+        {
+          "number": 1,
+          "name": "+",
+          "net": "LO"
+        },
+        {
+          "number": 2,
+          "name": "-",
+          "net": "0"
+        }
+      ],
+      "props": {
+        "freq": "24.9M",
+        "power": "7"
+      }
+    },
+    {
+      "refdes": "U1",
+      "type": "subsys_lo",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "ANT"
+        },
+        {
+          "number": 2,
+          "name": "lo",
+          "net": "LO"
+        },
+        {
+          "number": 3,
+          "name": "out",
+          "net": "IF1"
+        }
+      ],
+      "props": {
+        "file": "front_end.json"
+      }
+    },
+    {
+      "refdes": "U2",
+      "type": "subsys",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "IF1"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "IF2"
+        }
+      ],
+      "props": {
+        "file": "if_strip.json"
+      }
+    },
+    {
+      "refdes": "U3",
+      "type": "subsys",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "IF2"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "IFOUT"
+        }
+      ],
+      "props": {
+        "file": "if_strip.json",
+        "params": "A1.gain=20"
+      }
+    }
+  ],
+  "directives": ".sim fs=100k tstop=50m settle=10m noise=1\n.sweep V1.freq=14.19M:500:14.21M measure=power(IF2),power(IFOUT)"
+}

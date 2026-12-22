@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .blocks import IN, LO, OUT, REGISTRY, Block, Settings
+from .blocks.sparam import assign_ports
+from .hierarchy import flatten
 from .netlist import Netlist
 from .signal import Signal
 from .units import parse_value
@@ -97,8 +99,10 @@ def build(netlist: Netlist, settings: Settings) -> Graph:
         cls = REGISTRY.get(el.type)
         if cls is None:
             raise ValueError(f"{el.refdes}: no simulator block for type {el.type!r}")
-        blk = cls(el, settings)
-        blocks[el.refdes] = blk
+        blocks[el.refdes] = cls(el, settings)
+    assign_ports(blocks, netlist.ground)
+    for el in netlist.elements:
+        blk = blocks[el.refdes]
         for pin in el.pins:
             role = blk.pin_role(pin.name)
             if pin.net == netlist.ground:
@@ -244,11 +248,12 @@ class _Recorder:
 
 def run_netlist(netlist: Netlist, **overrides) -> Result:
     settings = settings_from(netlist, **overrides)
+    netlist = flatten(netlist, settings.base_dir)
     graph = build(netlist, settings)
     for blk in graph.blocks.values():
         if hasattr(blk, "link"):
             blk.link(graph)
-    notes = plan(graph, settings)
+    notes = netlist.notes + plan(graph, settings)
     n_total = settings.n
     frame = settings.frame if 0 < settings.frame < n_total else n_total
     rec = {net: _Recorder(n_total, settings.fs, settings.z0) for net in graph.driver}

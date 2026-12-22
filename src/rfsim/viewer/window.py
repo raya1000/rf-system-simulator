@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, Q
 from ..plots import component_spectrum, waveform_window
 from ..units import parse_value
 from .diagram import DiagramView
+from .sweep_pane import SweepPane
 
 pg.setConfigOptions(antialias=True, background="w", foreground="k")
 BLUE, GREEN, RED, GREY = "#1f77b4", "#2ca02c", "#d62728", "#7f7f7f"
@@ -105,6 +106,10 @@ class ViewerWindow(QMainWindow):
                   self.cb_noise, self.cb_mode, QLabel("  "), self.chk_watch):
             tb.addWidget(w)
         tb.addSeparator()
+        self.act_up = QAction("Up a level", self, triggered=self._up)
+        self.act_up.setToolTip("Back to the diagram that holds this subsystem")
+        self.act_up.setVisible(False)
+        tb.addAction(self.act_up)
         tb.addAction(act_fit)
         tb.addAction(act_export)
 
@@ -113,6 +118,7 @@ class ViewerWindow(QMainWindow):
         outer = QSplitter(Qt.Vertical)
         self.diagram = DiagramView()
         self.diagram.netClicked.connect(self.show_net)
+        self.diagram.levelChanged.connect(self._level_changed)
         outer.addWidget(self.diagram)
         split = QSplitter(Qt.Horizontal)
         self.netlist = QListWidget()
@@ -189,6 +195,9 @@ class ViewerWindow(QMainWindow):
         lay.addLayout(plots)
         self.tab_digital = w
         self.tabs.addTab(w, "Constellation and eye")
+        # sweep
+        self.sweep = SweepPane(self)
+        self.tabs.addTab(self.sweep, "Sweep")
         # report
         self.report = QPlainTextEdit()
         self.report.setReadOnly(True)
@@ -202,6 +211,15 @@ class ViewerWindow(QMainWindow):
         outer.setSizes([260, 640])
         self.setCentralWidget(outer)
 
+    def _up(self):
+        self.diagram.open_level(self.diagram.level.rpartition(".")[0])
+
+    def _level_changed(self, level: str):
+        self.act_up.setVisible(bool(level))
+        if self.path:
+            name = Path(self.path).name + (f" > {level.replace('.', ' > ')}" if level else "")
+            self.setWindowTitle(f"rfsim viewer: {name}")
+
     # ------------------------------------------------------------ running
     def _open_dialog(self):
         path, _ = QFileDialog.getOpenFileName(self, "Open diagram", self.path or "", "schemcap JSON (*.json)")
@@ -209,8 +227,9 @@ class ViewerWindow(QMainWindow):
             self.open_diagram(path)
 
     def open_diagram(self, path: str, select_net: str | None = None) -> None:
-        if self.path and self.path in self._watcher.files():
-            self._watcher.removePath(self.path)
+        if self._watcher.files():
+            self._watcher.removePaths(self._watcher.files())
+        self.diagram.level = ""
         self.path = str(Path(path).resolve())
         self._watcher.addPath(self.path)
         self._pending_net = select_net
@@ -296,6 +315,10 @@ class ViewerWindow(QMainWindow):
         self.result = res
         g = res.graph
         self.diagram.show_graph(g)
+        self.sweep.set_result(res)
+        # sub-diagrams and S-parameter files count as part of the diagram
+        used = set(g.netlist.files) | {str(b.path) for b in g.blocks.values() if hasattr(b, "path")}
+        self._watcher.addPaths(sorted(used - set(self._watcher.files()))) if used else None
         self.netlist.blockSignals(True)
         self.netlist.clear()
         for net in g.nets_in_order():
@@ -400,6 +423,9 @@ class ViewerWindow(QMainWindow):
         p.setLabel("bottom", f"frequency ({u})")
         p.setLabel("left", "dBm")
         p.setYRange(floor, max(pw for _, pw in rows) + 8)
+        xs = [f / s for f, _ in rows]
+        pad = 0.05 * (max(xs) - min(xs)) or 0.05 * max(xs) or 1.0  # one carrier alone needs a width
+        p.setXRange(min(xs) - pad, max(xs) + pad, padding=0)
 
     def _draw_fine(self):
         p = self.p_fine

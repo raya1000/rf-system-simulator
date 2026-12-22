@@ -60,12 +60,14 @@ class Block:
     ports: dict[str, str] = {}
     aliases: dict[str, str] = {}  # other pin spellings schematic-capture may export -> canonical name
     defaults: dict[str, float | str] = {}
+    passive = False  # True: the budget takes the measured loss as noise figure
 
     def __init__(self, element: Element, settings: Settings):
         self.element = element
         self.refdes = element.refdes
         self.settings = settings
         self.warnings: list[str] = []
+        self.params_read: set[str] = set()  # lets a sweep report a misspelt parameter
         self.t0 = 0.0  # start time of the current frame
         self.n = settings.n  # samples in the current frame
 
@@ -76,6 +78,7 @@ class Block:
 
     # -- parameters -------------------------------------------------------
     def has(self, name: str) -> bool:
+        self.params_read.add(name)
         return name in self.element.props and str(self.element.props[name]).strip() != ""
 
     def num(self, name: str, default: float | None = None) -> float:

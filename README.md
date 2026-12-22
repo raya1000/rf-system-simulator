@@ -5,17 +5,19 @@ Python RF system simulator driven by block diagrams from
 the `schemcap-circuit` JSON the editor exports, runs behavioral blocks, and
 shows every net in the time and frequency domain, plus an RF cascade budget.
 
-Status: viewer phase. A PySide6 results window with a clickable block
-diagram, time, spectrum, budget, constellation and eye panes, and re-run on
-save (see [Viewer window](#viewer-window)). Before that, digital modulation: PSK, QAM, OOK and FSK-family modulators
-with a built-in PRBS data source, a measurement receiver that reports EVM,
-frequency offset and BER with constellation and eye plots, a channel block
-(path loss, AWGN by Eb/N0, Doppler, multipath, Rayleigh and Rician fading),
-and BER sweeps against theory. Earlier phases: AM, DSB, SSB, FM and PM
-modulators and demodulators, WAV audio in and out, a direct passband mode,
-and the core RF engine: intermodulation, harmonics and LO spurs across all carriers,
-causal filters with real settling time, frames, thermal noise from every lossy
-block, a frequency planner, and an RF budget with noise density and SNR.
+What it does so far:
+
+- core RF: intermodulation, harmonics and LO spurs across all carriers, causal
+  filters with real settling time, thermal noise from every lossy block, a
+  frequency planner, and an RF budget with noise density and SNR;
+- AM, DSB, SSB, FM and PM modulators and demodulators, WAV audio in and out,
+  and a direct passband mode;
+- PSK, QAM, OOK and FSK-family links with channel models, EVM, BER,
+  constellation and eye plots, and BER against theory;
+- [sweeps](#parameter-sweeps) of any parameter, blocks from measured
+  [S-parameters](#s-parameter-blocks), and
+  [hierarchical diagrams](#hierarchical-diagrams);
+- a PySide6 [viewer window](#viewer-window) with a clickable block diagram.
 
 ![Signal train of the sample downconverter](docs/simple_rx_signal_train.png)
 
@@ -45,6 +47,8 @@ rfsim run examples/ssb_link.json --play AUDIO # listen (winsound on Windows)
 rfsim run examples/simple_rx.json --mode passband   # real RF waveform at 1.2 GS/s
 rfsim run examples/qpsk_link.json         # also writes results/qpsk_link_digital.png
 rfsim ber examples/qpsk_ber.json --set X1.ebn0=0:1:10   # BER table and curve vs theory
+rfsim sweep examples/simple_rx.json       # table, CSV and plot of the diagram's .sweep line
+rfsim run examples/receiver.json          # subsystems and S-parameter files
 pytest
 ```
 
@@ -69,10 +73,16 @@ wire, block or net-list entry to show that net. Panes:
   chosen one (skipping `settle`).
 - **RF budget**: the cascade table. **Constellation and eye**: for each
   `dig_demod`. **Report**: levels, measurements and warnings.
+- **Sweep**: one or two parameters against any measurements, filled in from
+  the diagram's `.sweep` line; Stop keeps the points finished so far.
+
+A subsystem is drawn with a double outline. Double-click it to open the
+diagram inside, and use "Up a level" to go back; picking an inner net in the
+list opens its level by itself.
 
 The toolbar overrides `fs`, `tstop`, noise and mode for a run (F5). With
 "Re-run on save" on, the viewer simulates again whenever the JSON file
-changes, so re-exporting from schematic-capture refreshes it and keeps the
+(or a sub-diagram or S-parameter file it uses) changes, so re-exporting from schematic-capture refreshes it and keeps the
 selected net. "Export plots" writes the same PNGs as `rfsim run`.
 
 From schematic-capture, a Simulate command needs one call after it exports
@@ -107,6 +117,11 @@ play(fm.signal("AUDIO"))
 q = rfsim.run("examples/qpsk_link.json")
 m = q.measurements["U2"]                  # EVM, MER, BER, frequency offset, eye, constellation
 print(m.summary(), m.ber, m.mer_db)
+
+from rfsim.sweep import run_sweep, format_sweep, plot_sweep
+sw = run_sweep("examples/simple_rx.json", {"AT1.db": [40, 50, 60]}, ["power(N006,10M)", "nf"])
+print(format_sweep(sw), sw.column("nf"))
+plot_sweep(sw)
 
 from rfsim.sweep import ber_curve, format_ber
 scheme, points = ber_curve("examples/qpsk_ber.json", "X1.ebn0", [0, 2, 4, 6, 8])
@@ -184,6 +199,8 @@ print(format_ber("X1.ebn0", points))
 | `dig_mod` | Digital modulator with built-in data (pin `out`) | `scheme`, `fc`, `power` (average dBm), `symbol_rate`, `pulse`, `alpha`, `span`, `bt`, `h`, `data`, `data_seed`, `phase` |
 | `dig_demod` | Measurement receiver (pins `in`, `out`) | `fc` (default: strongest carrier); scheme parameters copied from the `dig_mod` upstream unless set |
 | `channel` | Propagation channel (pins `in`, `out`) | `loss`, `ebn0` + `bit_rate` or `cn0`, `freq_offset`, `phase`, `delay`, `paths`, `fading` (none, rayleigh, rician), `doppler`, `k_factor` |
+| `sparam1` ... `sparam8` | N-port from a Touchstone file (pins `1`, `2`, ..., `gnd`) | `file`, `nf` (active parts without noise data), `inputs` |
+| `subsys*`, or any custom symbol with a diagram in `file` | Another diagram | `file`, `params` |
 
 A message source is a `vsin` with `amplitude` in volts. Pin names follow the
 schematic-capture symbols: `in` and `out` for most blocks, `in`, `lo`, `out` for
@@ -228,6 +245,72 @@ value and prints and plots BER, with the AWGN theory curve when the swept
 parameter is `ebn0`. The simulated BER matches theory within statistics for
 BPSK, QPSK, 8PSK, 16QAM, 64QAM, OOK and non-coherent 2FSK/4FSK.
 
+## Parameter sweeps
+
+```bash
+rfsim sweep rx.json --set AT1.db=0:5:40 --measure "power(N006,10M),nf"
+rfsim sweep rx.json --set V1.power=-60:2:0 --set A1.gain=10,20 --measure "power(OUT,10M)"
+rfsim sweep rx.json --set X1.type=Butterworth,Chebyshev,Bessel --measure gain
+```
+
+Values are `start:step:stop` or a list; words work for parameters such as a
+filter `type`. The first parameter is the x axis and an optional second one
+gives a family of curves. Results are printed and saved as `*_sweep.csv` and
+`*_sweep.png`. A diagram can carry its own sweep in `directives`:
+
+```
+.sweep AT1.db=0:5:40 A1.gain=10,20 measure=power(N006,10M),nf
+```
+
+| Measurement | Meaning |
+| --- | --- |
+| `power(NET)` | Average power of the strongest carrier on the net, with the noise in its envelope bandwidth |
+| `power(NET, F)` | The single spectral line at F |
+| `freq(NET)` | Frequency of the strongest carrier |
+| `gain`, `nf`, `iip3`, `oip3`, `snr` | RF budget totals (`snr` in 1 Hz); add `(NET)` to choose where the path ends |
+| `ber`, `evm`, `mer`, `offset` | Digital receiver; add `(REF)` to choose one |
+
+`power(NET)` follows whichever carrier is strongest, so give the frequency if
+leakage could overtake the wanted signal. Every point uses the same noise seed.
+
+## S-parameter blocks
+
+`sparam2` and its relatives read Touchstone version 1 and 2.0 files (MA, DB or
+RI), relative to the diagram's folder. Connections are matched, as everywhere
+in the simulator: the output is S21 times the input, and S11 and S22 have no
+effect. Data taken in another impedance are converted to 50 Ω first.
+
+- Ports driven by another block are inputs and the rest are outputs, so a
+  three-port file works as a splitter or a combiner. `inputs=1,3` overrides it.
+- Phase is interpolated with the bulk delay taken out, so coarse data on a long
+  cable stay accurate. Outside the file's range the end values are held, with a
+  warning.
+- Detail inside the envelope bandwidth, such as a crystal filter measured every
+  100 Hz, becomes a filter with real settling time.
+- Passive parts add the noise of their loss. Active parts use the file's noise
+  parameters, or `nf`.
+- There is no distortion in S-parameters; follow the block with an `rf_amp` of
+  0 dB gain and the right `oip3` to add it.
+
+## Hierarchical diagrams
+
+A subsystem block stands for another diagram, named in `file` (`if_strip.json`,
+or `if_strip.schx`, which means the JSON exported from it).
+
+- **Pins join nets of the same name.** Label the sub-diagram's nets `in`, `out`,
+  `lo` to match the block's pins. Custom symbols with other pin names work too.
+- **Inner names get a prefix**: `U1.A1`, `U1.N002`. Use them in sweeps
+  (`U1.A1.gain`), in measurements and in the viewer. Nesting has no limit.
+- **`params` changes one instance**: `A1.gain=20 X1.f0=10.7M`.
+- **Test sources**: a source on an input net inside the sub-diagram is left out
+  when the outer diagram drives that pin, so the sub-diagram also runs alone.
+- Only the top diagram's `.sim` and `.sweep` lines are used.
+
+`examples/receiver.json` uses `front_end.json` once and `if_strip.json` twice.
+Its S-parameter files are synthetic (`tools/make_receiver_example.py`).
+
+![Selectivity of the receiver example, swept in the viewer](docs/viewer_sweep.png)
+
 ## Simulation settings
 
 Put a `.sim` line in the diagram's `directives` field, or pass keyword
@@ -259,3 +342,5 @@ as usual.
 - The viewer lays the diagram out itself, because the JSON has no symbol
   positions; it does not edit the diagram.
 - The RF budget runs in envelope mode only.
+- S-parameter blocks are matched and one-way: mismatch ripple and reverse
+  transmission are not modeled.

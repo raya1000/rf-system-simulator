@@ -3,20 +3,90 @@
 schemcap-circuit JSON carries no coordinates, so blocks are placed in
 columns by signal depth (sources on the left) and nets are routed as
 right-angle wires from the driving pin to each load.
+
+A subsystem block is drawn as one box; double-click opens the diagram inside.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from types import SimpleNamespace
+
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPainterPath, QPainterPathStroker, QPen
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsPathItem, QGraphicsScene, QGraphicsView
 
 from ..blocks import IN, LO, OUT
+from ..engine import Graph
+from ..netlist import Pin
 
 BW, BH = 120.0, 56.0  # block size
 DX, DY = 200.0, 100.0  # column and row pitch
 WIRE = QColor("#5a6270")
 SEL = QColor("#d1495b")
+
+
+class _Box:
+    """What the drawing needs of a block, for boxes that are not simulator blocks."""
+
+    def __init__(self, type_name: str, pins: list[Pin], roles: dict[str, str]):
+        self.type_name = type_name
+        self.element = SimpleNamespace(pins=pins)
+        self._roles = roles
+
+    def pin_role(self, name: str) -> str:
+        return self._roles.get(name, "ref")
+
+
+def level_graph(graph, level: str = "") -> Graph:
+    """The graph as drawn at one level of the hierarchy: "" for the top diagram, or a
+    subsystem's designator. Subsystems become single boxes, and signals that enter the
+    level through its pins come from boxes of type ``port``."""
+    subs = graph.netlist.subsystems
+    if not subs:
+        return graph
+    prefix = f"{level}." if level else ""
+    children = [r for r in subs if r.startswith(prefix) and "." not in r[len(prefix):]]
+
+    def node(ref: str) -> str:
+        return next((c for c in children if ref.startswith(c + ".")), ref)
+
+    blocks, order = {}, []
+    for ref in graph.order:
+        if not ref.startswith(prefix):
+            continue
+        name = node(ref)
+        if name in blocks:
+            continue
+        order.append(name)
+        if name not in children:
+            blocks[name] = graph.blocks[ref]
+            continue
+        roles = {}
+        for p in subs[name].pins:
+            inside = [(r, pin) for r, pin in graph.loads.get(p.net, []) if node(r) == name]
+            if p.net in graph.driver and node(graph.driver[p.net][0]) == name:
+                roles[p.name] = OUT
+            elif inside:
+                roles[p.name] = LO if all(graph.blocks[r].pin_role(pin) == LO for r, pin in inside) else IN
+        blocks[name] = _Box(subs[name].title, subs[name].pins, roles)
+    if level:
+        for p in subs[level].pins:
+            drv = graph.driver.get(p.net)
+            if drv is not None and not drv[0].startswith(prefix):
+                name = prefix + p.name
+                blocks[name] = _Box("port", [Pin(1, p.name, p.net)], {p.name: OUT})
+                order.insert(0, name)
+    driver, loads = {}, {}
+    for name in order:
+        for p in blocks[name].element.pins:
+            role = blocks[name].pin_role(p.name)
+            if p.net == graph.netlist.ground:
+                continue
+            if role == OUT:
+                driver[p.net] = (name, p.name)
+            elif role in (IN, LO):
+                loads.setdefault(p.net, []).append((name, p.name))
+    return Graph(graph.netlist, blocks, driver, loads, order)
 
 
 def layout(graph) -> dict[str, tuple[int, int]]:
@@ -81,10 +151,14 @@ class NetItem(QGraphicsPathItem):
 
 
 class BlockItem(QGraphicsItem):
-    def __init__(self, ref: str, type_name: str, rect: QRectF, view: "DiagramView", out_net: str | None):
+    def __init__(self, ref: str, type_name: str, rect: QRectF, view: "DiagramView", out_net: str | None,
+                 subsystem: bool = False):
         super().__init__()
         self.ref, self.type_name, self.rect, self.view, self.out_net = ref, type_name, rect, view, out_net
-        self.setToolTip(f"{ref} ({type_name})" + (f": click to show {out_net}" if out_net else ""))
+        self.subsystem = subsystem
+        self.label = ref[len(view.prefix):]
+        self.setToolTip(f"{ref} ({type_name})" + (f": click to show {out_net}" if out_net else "")
+                        + (", double-click to open the diagram inside" if subsystem else ""))
         if out_net:
             self.setCursor(Qt.PointingHandCursor)
         self.setZValue(2)
@@ -96,24 +170,35 @@ class BlockItem(QGraphicsItem):
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(QPen(QColor("#2f3640"), 1.4))
         p.setBrush(QBrush(QColor("#eef3f8")))
+        if self.type_name == "port":
+            p.setBrush(QBrush(QColor("#f4f1e6")))
         p.drawRoundedRect(self.rect, 6, 6)
+        if self.subsystem:  # a double outline marks a box with a diagram inside
+            p.drawRoundedRect(self.rect.adjusted(4, 4, -4, -4), 4, 4)
         f = QFont()
         f.setBold(True)
         p.setFont(f)
-        p.drawText(self.rect.adjusted(0, 6, 0, -self.rect.height() / 2), Qt.AlignCenter, self.ref)
+        p.drawText(self.rect.adjusted(0, 6, 0, -self.rect.height() / 2), Qt.AlignCenter, self.label)
         f.setBold(False)
         f.setPointSizeF(f.pointSizeF() * 0.9)
         p.setFont(f)
         p.setPen(QColor("#56606b"))
-        p.drawText(self.rect.adjusted(0, self.rect.height() / 2 - 4, 0, -4), Qt.AlignCenter, self.type_name)
+        r = self.rect.adjusted(6, self.rect.height() / 2 - 4, -6, -4)
+        p.drawText(r, Qt.AlignCenter, p.fontMetrics().elidedText(self.type_name, Qt.ElideRight, int(r.width())))
 
     def mousePressEvent(self, ev):
         if self.out_net:
             self.view.netClicked.emit(self.out_net)
 
+    def mouseDoubleClickEvent(self, ev):
+        if self.subsystem:
+            ref, view = self.ref, self.view  # opening the level deletes this item
+            QTimer.singleShot(0, lambda: view.open_level(ref))
+
 
 class DiagramView(QGraphicsView):
     netClicked = Signal(str)
+    levelChanged = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -123,8 +208,29 @@ class DiagramView(QGraphicsView):
         self.setBackgroundBrush(QBrush(QColor("white")))
         self.nets: dict[str, NetItem] = {}
         self.selected: str | None = None
+        self.full_graph = None
+        self.level = ""  # designator of the subsystem being shown; "" is the top diagram
+
+    @property
+    def prefix(self) -> str:
+        return f"{self.level}." if self.level else ""
+
+    def open_level(self, level: str) -> None:
+        """Show the diagram inside a subsystem, or the top diagram for ""."""
+        if self.full_graph is None or (level and level not in self.full_graph.netlist.subsystems):
+            return
+        self.level = level
+        self.show_graph(self.full_graph)
+        if self.selected in self.nets:  # otherwise leave it: selecting it would leave this level
+            self.select(self.selected)
 
     def show_graph(self, graph) -> None:
+        self.full_graph = graph
+        subs = graph.netlist.subsystems
+        if self.level and self.level not in subs:
+            self.level = ""
+        graph = level_graph(graph, self.level)
+        self.levelChanged.emit(self.level)
         sc = self.scene()
         sc.clear()
         self.nets.clear()
@@ -142,7 +248,8 @@ class DiagramView(QGraphicsView):
                 pins[(ref, p.name)] = QPointF(rect.left() + BW * (i + 1) / (len(los) + 1), rect.bottom())
             for i, p in enumerate(outs):
                 pins[(ref, p.name)] = QPointF(rect.right(), rect.top() + BH * (i + 1) / (len(outs) + 1))
-            sc.addItem(BlockItem(ref, blk.type_name, rect, self, outs[0].net if outs else None))
+            sc.addItem(BlockItem(ref, blk.type_name, rect, self, outs[0].net if outs else None,
+                                 subsystem=ref in subs))
         font = QFont()
         font.setPointSizeF(font.pointSizeF() * 0.85)
         for k, (net, (dref, dpin)) in enumerate(graph.driver.items()):
@@ -178,7 +285,7 @@ class DiagramView(QGraphicsView):
             item = NetItem(net, path, self)
             sc.addItem(item)
             self.nets[net] = item
-            label = sc.addSimpleText(net, font)
+            label = sc.addSimpleText(net.removeprefix(self.prefix), font)
             label.setBrush(QBrush(QColor("#3c6e91")))
             label.setPos(start.x() + 4, start.y() - 16)
             label.setZValue(3)
@@ -197,6 +304,14 @@ class DiagramView(QGraphicsView):
         if self.selected in self.nets:
             self.nets[self.selected].setPen(QPen(WIRE, 1.6))
         self.selected = net
+        if net not in self.nets and self.full_graph is not None and net in self.full_graph.driver:
+            # the net is on another level: open the one that holds its driver
+            subs = self.full_graph.netlist.subsystems
+            ref = self.full_graph.driver[net][0].rpartition(".")[0]
+            if ref in subs and ref != self.level:
+                self.open_level(ref)
+            elif not ref and self.level:
+                self.open_level("")
         if net in self.nets:
             self.nets[net].setPen(QPen(SEL, 3.2))
 

@@ -34,6 +34,21 @@ def main(argv=None) -> int:
     b.add_argument("--seed", type=int)
     b.add_argument("--out", default="results")
     b.add_argument("--no-plot", action="store_true")
+    w = sub.add_parser("sweep", help="sweep one or two parameters and tabulate any measurement")
+    w.add_argument("diagram")
+    w.add_argument("--set", action="append", default=[], metavar="REF.param=VALUES",
+                   help="AT1.db=0:10:40 (start:step:stop) or X1.type=Butterworth,Bessel; give it twice "
+                        "for a family of curves. Default: the diagram's .sweep line")
+    w.add_argument("--measure", action="append", default=[], metavar="WHAT",
+                   help="power(NET), power(NET,FREQ), freq(NET), gain, nf, iip3, oip3, snr, ber, evm, mer or "
+                        "offset; repeat or separate with commas")
+    w.add_argument("--fs")
+    w.add_argument("--tstop", help="record length per point")
+    w.add_argument("--no-noise", action="store_true")
+    w.add_argument("--seed", type=int)
+    w.add_argument("--mode", choices=["envelope", "passband"])
+    w.add_argument("--out", default="results")
+    w.add_argument("--no-plot", action="store_true")
     v = sub.add_parser("view", help="open the results viewer window (needs rfsim[viewer])", add_help=False)
     v.add_argument("rest", nargs=argparse.REMAINDER)
     if argv is None:
@@ -47,6 +62,8 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     if args.cmd == "ber":
         return _ber(args)
+    if args.cmd == "sweep":
+        return _sweep(args)
 
     res = run(
         args.diagram,
@@ -111,6 +128,36 @@ def _ber(args) -> int:
         png = out / (Path(args.diagram).stem + "_ber.png")
         plot_ber(target, scheme, points, str(png))
         print(f"\nsaved {png}")
+    return 0
+
+
+def _sweep(args) -> int:
+    from .sweep import format_sweep, parse_measures, parse_values, plot_sweep, run_sweep, write_csv
+
+    params = {}
+    for text in args.set:
+        target, _, vals = text.partition("=")
+        params[target.strip()] = parse_values(vals)
+    settings = {
+        "fs": parse_value(args.fs) if args.fs else None,
+        "tstop": parse_value(args.tstop) if args.tstop else None,
+        "noise": False if args.no_noise else None,
+        "seed": args.seed,
+        "mode": args.mode,
+    }
+    measures = [m for text in args.measure for m in parse_measures(text)]
+    res = run_sweep(args.diagram, params, measures, **settings)
+    print(format_sweep(res))
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    stem = Path(args.diagram).stem + "_sweep"
+    print(f"\nsaved {write_csv(res, out / f'{stem}.csv')}")
+    if not args.no_plot:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        plot_sweep(res, str(out / f"{stem}.png"))
+        print(f"saved {out / f'{stem}.png'}")
     return 0
 
 

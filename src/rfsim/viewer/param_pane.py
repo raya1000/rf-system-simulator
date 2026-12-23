@@ -41,6 +41,7 @@ class ParamPane(QWidget):
         self.edits: dict[str, str] = {}  # "REF.param" -> text
         self.ref: str | None = None
         self._graph = None
+        self._loops: dict = {}  # refdes -> LoopStatus of the last run
         self._path = ""
         self._rows: list[Param] = []
         self._filling = False
@@ -78,7 +79,7 @@ class ParamPane(QWidget):
 
     # ------------------------------------------------------------ filling
     def set_result(self, res, path: str) -> None:
-        self._graph, self._path = res.graph, path
+        self._graph, self._path, self._loops = res.graph, path, res.loops
         self.show_block(self.ref)
 
     def show_block(self, ref: str | None) -> None:
@@ -92,7 +93,10 @@ class ParamPane(QWidget):
             return
         self.ref = ref
         sub = g.netlist.subsystems.get(ref)
-        self.title.setText(f"<b>{ref}</b> &nbsp;{sub.title if sub else g.blocks[ref].type_name}")
+        text = f"<b>{ref}</b> &nbsp;{sub.title if sub else g.blocks[ref].type_name}"
+        if ref in self._loops:  # how the PLL or AGC did in the last run
+            text += f"<br>{self._loops[ref].text.removeprefix(ref).strip()}"
+        self.title.setText(text)
         self._rows = parameters(g, ref, self._path)
         # a subsystem inside another one is changed through its own blocks
         self._fixed = sub is not None and "." in ref

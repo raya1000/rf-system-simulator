@@ -41,7 +41,15 @@ class Graph:
         return out
 
     def output_nets(self) -> list[str]:
-        return [n for n in self.nets_in_order() if not self.loads.get(n)]
+        """Driven nets that feed nothing. Control voltages come first, so the last one is
+        the end of the signal path."""
+        nets = [n for n in self.nets_in_order() if not self.loads.get(n)]
+        return sorted(nets, key=lambda n: not self.is_aux(n))
+
+    def is_aux(self, net: str) -> bool:
+        ref, pin = self.driver[net]
+        blk = self.blocks[ref]
+        return blk.canonical(pin) in blk.aux_ports
 
 
 def parse_directives(text: str) -> dict[str, str]:
@@ -150,6 +158,7 @@ class Result:
     warnings: list[str]
     notes: list[str] = field(default_factory=list)
     measurements: dict = field(default_factory=dict)  # refdes -> digital.Measurement
+    loops: dict = field(default_factory=dict)  # refdes -> blocks.loops.LoopStatus
 
     def signal(self, net: str) -> Signal:
         return self.nets[net]
@@ -175,6 +184,8 @@ class Result:
                     lines.append(f"    {fc / 1e6:12.6f} MHz  {p:8.2f} dBm")
         for m in self.measurements.values():
             lines.append(m.summary())
+        for loop in self.loops.values():
+            lines.append(loop.text)
         for w in self.warnings:
             lines.append(f"warning: {w}")
         return "\n".join(lines)
@@ -282,9 +293,11 @@ def run_netlist(netlist: Netlist, **overrides) -> Result:
                 if graph.loads.get(net):
                     graph.warnings.append(f"{ref}: with frames, blocks after it only see its output "
                                           "in the last frame (run without frame= for a full result)")
+    loops = {r: b.loop_status for r, b in graph.blocks.items() if getattr(b, "loop_status", None) is not None}
     warnings = graph.warnings + [w for b in graph.blocks.values() for w in b.warnings]
     result = Result(graph, settings, {net: r.signal() for net, r in rec.items()}, warnings)
     result.notes = notes
+    result.loops = loops
     result.measurements = {r: b.measurement for r, b in graph.blocks.items()
                            if getattr(b, "measurement", None) is not None}
     return result

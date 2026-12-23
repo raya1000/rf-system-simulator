@@ -117,7 +117,10 @@ def layout(graph) -> dict[str, tuple[int, int]]:
         cols.setdefault(depth[ref], []).append(ref)
     pos = {}
     for c, refs in cols.items():
-        for r, ref in enumerate(refs):
+        # carrier recovery: keep the wire that passes the PLL by, on its way to the mixer, clear of it
+        first = 1 if lo_only(refs[0]) and any(graph.blocks[refs[0]].pin_role(p.name) == IN
+                                              for p in graph.blocks[refs[0]].element.pins) else 0
+        for r, ref in enumerate(refs, start=first):
             pos[ref] = (c, r)
     return pos
 

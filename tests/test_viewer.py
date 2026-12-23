@@ -239,3 +239,15 @@ def test_closing_with_unsaved_changes_asks(app, tmp_path, monkeypatch):
     monkeypatch.setattr(window.QMessageBox, "question", lambda *a, **k: answers.pop(0))
     assert not win.close()
     assert win.close() and "-60" not in path.read_text()
+
+
+def test_clicking_a_loop_shows_how_it_did(app):
+    win = ViewerWindow(watch=False)
+    wait_run(win, lambda: win.open_diagram(str(EXAMPLES / "costas_bpsk.json")))
+    assert win.net == "DATA"  # not the control voltage
+    from rfsim.viewer.diagram import layout
+    pos = layout(win.result.graph)
+    assert pos["PLL1"][1] == 1 and pos["MX1"][1] == 0  # below the wire from A1 to the mixer
+    win.params.show_block("PLL1")
+    assert "locked at" in win.params.title.text()
+    win.close()

@@ -60,6 +60,8 @@ class Block:
     ports: dict[str, str] = {}
     aliases: dict[str, str] = {}  # other pin spellings schematic-capture may export -> canonical name
     defaults: dict[str, float | str] = {}
+    aux_ports: tuple[str, ...] = ()  # outputs beside the signal path, such as a control voltage
+    regenerates = False  # the output is a new signal; the RF budget starts afresh from it
     passive = False  # True: the budget takes the measured loss as noise figure
 
     def __init__(self, element: Element, settings: Settings):

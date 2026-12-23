@@ -59,7 +59,8 @@ class SweepPane(QWidget):
             ed.setPlaceholderText("0:5:40 (start:step:stop) or 1M, 2M, 5M")
             ed.returnPressed.connect(self.run)
         self.ed_measure = QLineEdit()
-        self.ed_measure.setPlaceholderText("power(NET), power(NET, 10M), freq(NET), gain, nf, iip3, oip3, snr, ber, evm")
+        self.ed_measure.setPlaceholderText("power(NET), power(NET, 10M), freq(NET), gain, nf, iip3, oip3, snr, ber, evm, lock, "
+                                           "phase_error, agc_gain")
         self.ed_measure.returnPressed.connect(self.run)
         g.addWidget(QLabel("sweep"), 0, 0)
         g.addWidget(QLabel("for each (optional)"), 1, 0)

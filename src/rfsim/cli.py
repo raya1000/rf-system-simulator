@@ -40,8 +40,8 @@ def main(argv=None) -> int:
                    help="AT1.db=0:10:40 (start:step:stop) or X1.type=Butterworth,Bessel; give it twice "
                         "for a family of curves. Default: the diagram's .sweep line")
     w.add_argument("--measure", action="append", default=[], metavar="WHAT",
-                   help="power(NET), power(NET,FREQ), freq(NET), gain, nf, iip3, oip3, snr, ber, evm, mer or "
-                        "offset; repeat or separate with commas")
+                   help="power(NET), power(NET,FREQ), freq(NET), gain, nf, iip3, oip3, snr, ber, evm, mer, "
+                        "offset, lock, phase_error, pull or agc_gain; repeat or separate with commas")
     w.add_argument("--fs")
     w.add_argument("--tstop", help="record length per point")
     w.add_argument("--no-noise", action="store_true")

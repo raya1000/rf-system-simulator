@@ -1,0 +1,169 @@
+{
+  "format": "schemcap-circuit",
+  "version": 1,
+  "title": "AM receiver with AGC on a slowly fading channel",
+  "ground": "0",
+  "nets": [
+    "0",
+    "AUDIO",
+    "DET",
+    "IF",
+    "IFA",
+    "MSG",
+    "RX",
+    "SMETER",
+    "TX"
+  ],
+  "elements": [
+    {
+      "refdes": "V1",
+      "type": "vsin",
+      "pins": [
+        {
+          "number": 1,
+          "name": "+",
+          "net": "MSG"
+        },
+        {
+          "number": 2,
+          "name": "-",
+          "net": "0"
+        }
+      ],
+      "props": {
+        "freq": "1k",
+        "amplitude": "1"
+      }
+    },
+    {
+      "refdes": "MOD1",
+      "type": "am_mod",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "MSG"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "TX"
+        }
+      ],
+      "props": {
+        "fc": "10M",
+        "power": "-40",
+        "index": "0.5"
+      }
+    },
+    {
+      "refdes": "CH1",
+      "type": "channel",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "TX"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "RX"
+        }
+      ],
+      "props": {
+        "loss": "30",
+        "fading": "rayleigh",
+        "doppler": "2"
+      }
+    },
+    {
+      "refdes": "X1",
+      "type": "bpf",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "RX"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "IF"
+        }
+      ],
+      "props": {
+        "f0": "10M",
+        "bw": "6k",
+        "order": "4"
+      }
+    },
+    {
+      "refdes": "AGC1",
+      "type": "agc",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "IF"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "IFA"
+        },
+        {
+          "number": 3,
+          "name": "ctrl",
+          "net": "SMETER"
+        }
+      ],
+      "props": {
+        "level": "-10",
+        "attack": "5m",
+        "decay": "50m",
+        "max_gain": "90",
+        "min_gain": "0",
+        "nf": "6"
+      }
+    },
+    {
+      "refdes": "D1",
+      "type": "envelope_det",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "IFA"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "DET"
+        }
+      ],
+      "props": {}
+    },
+    {
+      "refdes": "X2",
+      "type": "lpf",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "DET"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "AUDIO"
+        }
+      ],
+      "props": {
+        "f0": "3k",
+        "order": "4"
+      }
+    }
+  ],
+  "directives": ".sim fs=50k tstop=2 settle=200m noise=1"
+}

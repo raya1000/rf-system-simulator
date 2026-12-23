@@ -1,0 +1,129 @@
+{
+  "format": "schemcap-circuit",
+  "version": 1,
+  "title": "PLL as FM demodulator: 10.7 MHz IF, 3 kHz deviation, 400 Hz off tune",
+  "ground": "0",
+  "nets": [
+    "0",
+    "AUDIO",
+    "IFA",
+    "MSG",
+    "TUNE",
+    "TX",
+    "VCO"
+  ],
+  "elements": [
+    {
+      "refdes": "V1",
+      "type": "vsin",
+      "pins": [
+        {
+          "number": 1,
+          "name": "+",
+          "net": "MSG"
+        },
+        {
+          "number": 2,
+          "name": "-",
+          "net": "0"
+        }
+      ],
+      "props": {
+        "freq": "1k",
+        "amplitude": "1"
+      }
+    },
+    {
+      "refdes": "MOD1",
+      "type": "fm_mod",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "MSG"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "TX"
+        }
+      ],
+      "props": {
+        "fc": "10.7004M",
+        "power": "-60",
+        "deviation": "3k"
+      }
+    },
+    {
+      "refdes": "A1",
+      "type": "rf_amp",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "TX"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "IFA"
+        }
+      ],
+      "props": {
+        "gain": "40",
+        "nf": "4",
+        "oip3": "30"
+      }
+    },
+    {
+      "refdes": "PLL1",
+      "type": "pll",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "IFA"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "VCO"
+        },
+        {
+          "number": 3,
+          "name": "ctrl",
+          "net": "TUNE"
+        }
+      ],
+      "props": {
+        "fc": "10.7M",
+        "bw": "6k",
+        "damping": "0.707",
+        "detector": "pfd",
+        "kvco": "3k",
+        "power": "7"
+      }
+    },
+    {
+      "refdes": "X1",
+      "type": "lpf",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "TUNE"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "AUDIO"
+        }
+      ],
+      "props": {
+        "f0": "5k",
+        "order": "4"
+      }
+    }
+  ],
+  "directives": ".sim fs=200k tstop=100m settle=20m noise=1\n.sweep PLL1.bw=1k:1k:9k measure=power(AUDIO,1k),phase_error"
+}

@@ -81,6 +81,13 @@ def cascade(result: Result, output_net: str | None = None) -> list[Stage]:
                 return []
             output_net = outs[-1]
     path = _path_to(result, output_net)
+    while path:
+        ref, _, net = path[0]
+        blk = g.blocks[ref]
+        if not blk.regenerates or (len(path) > 1 and not g.is_aux(net)):
+            break
+        # the diagram ends at a PLL or uses it as a detector: show the chain that feeds it
+        path = _path_to(result, next(p.net for p in blk.element.pins if blk.pin_role(p.name) == IN))
     if not path:
         return []
 
@@ -98,7 +105,7 @@ def cascade(result: Result, output_net: str | None = None) -> list[Stage]:
             else:
                 nxt.append(c + [f])
         candidates = nxt
-    final = result.nets[output_net]
+    final = result.nets[path[-1][2]]
     freqs = max(candidates, key=lambda c: final.power_w(c[-1]))
 
     stages: list[Stage] = []

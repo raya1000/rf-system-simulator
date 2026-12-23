@@ -13,13 +13,17 @@ swept, and any of these can be measured:
 ``snr``                budget SNR in 1 Hz, dB
 ``ber`` ``evm``        digital receiver results (%, dB and Hz for evm, mer
 ``mer`` ``offset``     and offset)
+``lock``               PLL lock time, s (nan if it did not lock)
+``phase_error``        PLL phase error once locked, degrees rms
+``pull``               VCO offset from its nominal frequency, Hz
+``agc_gain``           mean AGC gain after ``settle``, dB
 =====================  ====================================================
 
 Powers are averages over the record after ``settle`` and include the noise in the
 envelope bandwidth. ``power(NET)`` follows whichever carrier is strongest, so give
 the frequency when leakage could overtake the wanted signal during a sweep.
 Budget measures take an optional output net, ``nf(N004)``, and digital ones an
-optional receiver, ``ber(U2)``.
+optional receiver, ``ber(U2)``. The loop measures take an optional block, ``lock(U3)``.
 
 A diagram can carry its own sweep in the directives field::
 
@@ -49,8 +53,10 @@ MAX_POINTS = 10_000
 
 BUDGET = {"gain": "cum_gain_db", "nf": "cum_nf_db", "iip3": "cum_iip3_dbm", "snr": "snr_db_hz"}
 DIGITAL = {"ber": "ber", "evm": "evm_pct", "mer": "mer_db", "offset": "freq_offset_hz"}
+LOOPS = ("lock", "phase_error", "pull", "agc_gain")
 UNITS = {"power": "dBm", "freq": "Hz", "gain": "dB", "nf": "dB", "iip3": "dBm", "oip3": "dBm", "snr": "dB in 1 Hz",
-         "ber": "", "evm": "%", "mer": "dB", "offset": "Hz"}
+         "ber": "", "evm": "%", "mer": "dB", "offset": "Hz",
+         "lock": "s", "phase_error": "deg", "pull": "Hz", "agc_gain": "dB"}
 
 # a number with a scale suffix and unit; "16qam" and "8psk" are names, not numbers
 _NUMERIC = re.compile(r"^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?\s*(T|G|Meg|MEG|meg|M|K|k|m|u|µ|n|p|f)?"
@@ -130,6 +136,13 @@ def measure(result: Result, text: str) -> float:
         return rows[0][1] if name == "power" else rows[0][0]
     if name in DIGITAL:
         return float(getattr(_pick(result, args[0] if args else None), DIGITAL[name]))
+    if name in LOOPS:
+        found = {r: st for r, st in result.loops.items() if name in st.values}
+        ref = args[0] if args else next(iter(found), None)
+        if ref not in found:
+            raise ValueError(f"{text}: the diagram has no {'AGC' if name == 'agc_gain' else 'PLL'}"
+                             + (f" named {ref}" if ref else ""))
+        return found[ref].values[name]
     from .budget import cascade
 
     if result.settings.mode != "envelope":
@@ -286,7 +299,7 @@ def _pretty(v) -> str:
 def _fmt(name: str, v: float) -> str:
     if name.startswith("ber"):
         return f"{v:.3e}"
-    return f"{v:.6g}" if name.startswith(("freq", "offset")) else f"{v:.2f}"
+    return f"{v:.6g}" if name.startswith(("freq", "offset", "lock", "pull", "phase_error")) else f"{v:.2f}"
 
 
 def header(name: str) -> str:

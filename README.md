@@ -14,6 +14,8 @@ What it does so far:
   and a direct passband mode;
 - PSK, QAM, OOK and FSK-family links with channel models, EVM, BER,
   constellation and eye plots, and BER against theory;
+- [PLL and AGC loops](#pll-and-agc-loops): carrier tracking, FM demodulation,
+  frequency multiplication, Costas carrier recovery, automatic gain control;
 - [sweeps](#parameter-sweeps) of any parameter, blocks from measured
   [S-parameters](#s-parameter-blocks), and
   [hierarchical diagrams](#hierarchical-diagrams);
@@ -49,6 +51,9 @@ rfsim run examples/qpsk_link.json         # also writes results/qpsk_link_digita
 rfsim ber examples/qpsk_ber.json --set X1.ebn0=0:1:10   # BER table and curve vs theory
 rfsim sweep examples/simple_rx.json       # table, CSV and plot of the diagram's .sweep line
 rfsim run examples/receiver.json          # subsystems and S-parameter files
+rfsim run examples/pll_fm.json            # PLL as FM demodulator
+rfsim run examples/costas_bpsk.json       # BPSK carrier recovery with a Costas loop
+rfsim run examples/agc_am.json            # AGC on a fading AM signal
 pytest
 ```
 
@@ -211,6 +216,8 @@ print(format_ber("X1.ebn0", points))
 | `dig_mod` | Digital modulator with built-in data (pin `out`) | `scheme`, `fc`, `power` (average dBm), `symbol_rate`, `pulse`, `alpha`, `span`, `bt`, `h`, `data`, `data_seed`, `phase` |
 | `dig_demod` | Measurement receiver (pins `in`, `out`) | `fc` (default: strongest carrier); scheme parameters copied from the `dig_mod` upstream unless set |
 | `channel` | Propagation channel (pins `in`, `out`) | `loss`, `ebn0` + `bit_rate` or `cn0`, `freq_offset`, `phase`, `delay`, `paths`, `fading` (none, rayleigh, rician), `doppler`, `k_factor` |
+| `pll` | Second-order PLL (pins `in`, `out` = VCO, `ctrl` = tuning voltage) | `fc`, `bw`, `damping`, `detector` (pfd, mixer, bpsk, qpsk), `n`, `r`, `power`, `phase`, `kvco`, `range`, `pn`, `pn_offset` |
+| `agc` | Gain control loop (pins `in`, `out`, `ctrl`) | `level`, `attack`, `decay`, `hang`, `max_gain`, `min_gain`, `nf`, `slope` |
 | `sparam1` ... `sparam8` | N-port from a Touchstone file (pins `1`, `2`, ..., `gnd`) | `file`, `nf` (active parts without noise data), `inputs` |
 | `subsys*`, or any custom symbol with a diagram in `file` | Another diagram | `file`, `params` |
 
@@ -257,6 +264,44 @@ value and prints and plots BER, with the AWGN theory curve when the swept
 parameter is `ebn0`. The simulated BER matches theory within statistics for
 BPSK, QPSK, 8PSK, 16QAM, 64QAM, OOK and non-coherent 2FSK/4FSK.
 
+## PLL and AGC loops
+
+![Costas loop, PLL FM demodulator and AGC](docs/loops.png)
+
+Each loop is one block, because feedback within one sample cannot pass between
+blocks. A PLL drawn from separate detector, filter and VCO blocks does not
+simulate: use the `pll` block.
+
+**`pll`** has `out` (the VCO) and `ctrl` (VCO offset in Hz divided by `kvco`).
+
+- *Track a carrier:* leave `n` and `r` at 1. `out` at the default 7 dBm can drive
+  a mixer's LO, which puts the carrier at 0 Hz.
+- *Demodulate FM:* use `ctrl`, with `kvco` as Hz per volt and `bw` well above the
+  message bandwidth.
+- *Multiply a frequency:* the VCO runs at `fc * n / r`. `pn` at `pn_offset` is the
+  free-running VCO's phase noise, falling 20 dB per decade; the loop removes it
+  inside `bw`.
+- *Recover a suppressed carrier:* `detector` `bpsk` or `qpsk` makes a Costas loop.
+  It can settle in 2 or 4 phases, as in hardware, so the data may come out
+  inverted or rotated.
+
+`bw` is the one-sided loop noise bandwidth; keep `fs` at 20 times `bw` or more.
+The `pfd` detector locks from any offset within `range`; `mixer` has a sine
+characteristic and pulls in slowly from offsets much larger than `bw`. The `pfd`
+follows every cycle of its input's phase, so choose `mixer` for signals near the
+noise. The reported phase error is between input and VCO, so it includes the
+input's own noise and modulation.
+
+**`agc`** holds its output at `level`, the average power of everything on the
+net. `attack` and `decay` are loop time constants. With `attack` much shorter
+than `decay`, the gain follows the peaks of a modulated signal, and the average
+settles a few dB below `level`. `ctrl` is the gain in dB times `slope`.
+
+The report gives each loop's lock time, VCO offset and phase error, or gain
+range. In the viewer, click the block to see the same line.
+
+![Costas loop in the viewer: tuning voltage while it locks](docs/viewer_loops.png)
+
 ## Parameter sweeps
 
 ```bash
@@ -281,6 +326,8 @@ gives a family of curves. Results are printed and saved as `*_sweep.csv` and
 | `freq(NET)` | Frequency of the strongest carrier |
 | `gain`, `nf`, `iip3`, `oip3`, `snr` | RF budget totals (`snr` in 1 Hz); add `(NET)` to choose where the path ends |
 | `ber`, `evm`, `mer`, `offset` | Digital receiver; add `(REF)` to choose one |
+| `lock`, `phase_error`, `pull` | PLL lock time (s), phase error (degrees rms), VCO offset (Hz) |
+| `agc_gain` | Mean AGC gain after `settle` |
 
 `power(NET)` follows whichever carrier is strongest, so give the frequency if
 leakage could overtake the wanted signal. Every point uses the same noise seed.
@@ -344,10 +391,11 @@ as usual.
   implied by IP3 rather than read from `op1db`.
 - Mixer LO-RF isolation (reverse flow), image noise, and noise at frequencies
   with no carrier on the net are not modeled.
-- No PLL, AGC or carrier-recovery loops yet (deferred), and detectors are
-  ideal (no diode curve or limiter model).
-- Digital receivers synchronise ideally from the known data. There is no
-  blind carrier or timing recovery, no coding or framing, and `dig_mod` has
+- PLLs run in envelope mode only and have no reference spurs, divider noise or
+  extra loop poles. Loops cannot be drawn from separate blocks.
+- Detectors are ideal (no diode curve or limiter model).
+- `dig_demod` synchronises ideally from the known data. A `pll` can recover the
+  carrier, but there is no blind timing recovery, no coding or framing, and `dig_mod` has
   no external data input yet.
 - Channel delays are rounded to whole samples, and a frequency offset is not
   applied in direct passband mode.

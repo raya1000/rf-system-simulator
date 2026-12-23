@@ -1,0 +1,158 @@
+{
+  "format": "schemcap-circuit",
+  "version": 1,
+  "title": "BPSK receiver with a Costas loop for carrier recovery, 25 Hz off tune",
+  "ground": "0",
+  "nets": [
+    "0",
+    "DATA",
+    "IF",
+    "LO",
+    "MIX",
+    "RX",
+    "TUNE",
+    "TX"
+  ],
+  "elements": [
+    {
+      "refdes": "MOD1",
+      "type": "dig_mod",
+      "pins": [
+        {
+          "number": 1,
+          "name": "data",
+          "net": "0"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "TX"
+        }
+      ],
+      "props": {
+        "fc": "10M",
+        "power": "-60",
+        "scheme": "bpsk",
+        "rate": "2k"
+      }
+    },
+    {
+      "refdes": "CH1",
+      "type": "channel",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "TX"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "RX"
+        }
+      ],
+      "props": {
+        "loss": "20",
+        "freq_offset": "25",
+        "phase": "70"
+      }
+    },
+    {
+      "refdes": "A1",
+      "type": "rf_amp",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "RX"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "IF"
+        }
+      ],
+      "props": {
+        "gain": "40",
+        "nf": "4",
+        "oip3": "30"
+      }
+    },
+    {
+      "refdes": "PLL1",
+      "type": "pll",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "IF"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "LO"
+        },
+        {
+          "number": 3,
+          "name": "ctrl",
+          "net": "TUNE"
+        }
+      ],
+      "props": {
+        "fc": "10M",
+        "bw": "40",
+        "detector": "bpsk",
+        "power": "7",
+        "kvco": "10"
+      }
+    },
+    {
+      "refdes": "MX1",
+      "type": "mixer",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "IF"
+        },
+        {
+          "number": 2,
+          "name": "lo",
+          "net": "LO"
+        },
+        {
+          "number": 3,
+          "name": "out",
+          "net": "MIX"
+        }
+      ],
+      "props": {
+        "gain": "-6",
+        "nf": "6",
+        "iip3": "15",
+        "plo": "7"
+      }
+    },
+    {
+      "refdes": "X1",
+      "type": "lpf",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "MIX"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "DATA"
+        }
+      ],
+      "props": {
+        "f0": "2k",
+        "order": "4"
+      }
+    }
+  ],
+  "directives": ".sim fs=50k tstop=500m settle=100m noise=1\n.sweep PLL1.bw=10,20,40,80,160 measure=lock,phase_error"
+}

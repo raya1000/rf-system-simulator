@@ -168,3 +168,74 @@ def test_sweep_pane_runs_stops_and_saves(app, tmp_path):
     wait(pane.run)
     assert "unknown measurement" in pane.table.toPlainText()
     win.close()
+
+
+def _copy_receiver(tmp_path):
+    for f in ("receiver.json", "front_end.json", "if_strip.json", "lna.s2p", "crystal_filter_10m7.s2p"):
+        shutil.copy(EXAMPLES / f, tmp_path)
+    return tmp_path / "receiver.json"
+
+
+def _click_block(win, ref):
+    d = win.diagram
+    box = next(i for i in d.scene().items() if getattr(i, "ref", "") == ref)
+    QTest.mouseClick(d.viewport(), Qt.LeftButton, pos=d.mapFromScene(box.rect.center()))
+
+
+def _cell(pane, key):
+    return pane.table.item([p.key for p in pane._rows].index(key), 1)
+
+
+def test_click_a_block_edit_it_undo_and_save(app, tmp_path):
+    path = _copy_receiver(tmp_path)
+    win = ViewerWindow(watch=False)
+    win.resize(1400, 850)
+    win.show()
+    wait_run(win, lambda: win.open_diagram(str(path), select_net="IFOUT"))
+    win.cb_noise.setCurrentIndex(2)
+    wait_run(win, win.run)
+    level = lambda: win.result.tone_dbm("IFOUT", 10.7e6)  # noqa: E731
+    start = level()
+    _click_block(win, "V1")
+    pane = win.params
+    assert pane.ref == "V1" and win.diagram.block == "V1" and _cell(pane, "power").text() == "-80"
+    wait_run(win, lambda: _cell(pane, "power").setText("-75"))  # typing in the cell runs again
+    assert level() - start == pytest.approx(5, abs=0.02)
+    assert "1 unsaved change: V1.power" in pane.note.text() and win.net == "ANT"
+    _cell(pane, "power").setText("loud")
+    QTest.qWait(50)
+    assert "needs a number" in pane.note.text() and _cell(pane, "power").text() == "-75"
+    wait_run(win, lambda: _cell(pane, "freq").setText("14.2000M"))
+    assert pane.edits["V1.freq"] == "14.2000Meg"
+
+    win.show_net("U2.N001")  # into a subsystem: only this copy changes
+    _click_block(win, "U2.A1")
+    wait_run(win, lambda: _cell(pane, "gain").setText("33"))
+    assert "U2 only" in pane.note.text() and level() - start == pytest.approx(8, abs=0.02)
+    wait_run(win, pane.undo_block)
+    assert list(pane.edits) == ["V1.power", "V1.freq"] and _cell(pane, "gain").text() == "30"
+    wait_run(win, lambda: _cell(pane, "gain").setText("33"))
+
+    path.with_suffix(".schx").write_text(json.dumps({
+        "format": "schemcap-schematic", "components": [{"refdes": r, "symbol": "x", "props": {}} for r in ("V1", "U2")]}))
+    assert win.save_edits() and not pane.edits
+    parts = {c["refdes"]: c["props"] for c in json.loads(path.with_suffix(".schx").read_text())["components"]}
+    assert parts == {"V1": {"power": "-75", "freq": "14.2000Meg"}, "U2": {"params": "A1.gain=33"}}
+    wait_run(win, win.run)
+    assert level() - start == pytest.approx(8, abs=0.02)
+    assert win.close()
+
+
+def test_closing_with_unsaved_changes_asks(app, tmp_path, monkeypatch):
+    from rfsim.viewer import window
+
+    path = _copy_receiver(tmp_path)
+    win = ViewerWindow(watch=False)
+    win.show()
+    wait_run(win, lambda: win.open_diagram(str(path)))
+    win.show_block("V1")
+    wait_run(win, lambda: win.params.set_value("power", "-60"))
+    answers = [window.QMessageBox.Cancel, window.QMessageBox.Discard]
+    monkeypatch.setattr(window.QMessageBox, "question", lambda *a, **k: answers.pop(0))
+    assert not win.close()
+    assert win.close() and "-60" not in path.read_text()

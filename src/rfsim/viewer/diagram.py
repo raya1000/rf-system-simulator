@@ -156,11 +156,11 @@ class BlockItem(QGraphicsItem):
         super().__init__()
         self.ref, self.type_name, self.rect, self.view, self.out_net = ref, type_name, rect, view, out_net
         self.subsystem = subsystem
+        self.edited = any(r == ref or r.startswith(ref + ".") for r in view.edited)
         self.label = ref[len(view.prefix):]
-        self.setToolTip(f"{ref} ({type_name})" + (f": click to show {out_net}" if out_net else "")
+        self.setToolTip(f"{ref} ({type_name})" + (": click to see its parameters" if type_name != "port" else "")
                         + (", double-click to open the diagram inside" if subsystem else ""))
-        if out_net:
-            self.setCursor(Qt.PointingHandCursor)
+        self.setCursor(Qt.PointingHandCursor)
         self.setZValue(2)
 
     def boundingRect(self):
@@ -168,13 +168,15 @@ class BlockItem(QGraphicsItem):
 
     def paint(self, p: QPainter, *_):
         p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(QPen(QColor("#2f3640"), 1.4))
-        p.setBrush(QBrush(QColor("#eef3f8")))
+        picked = self.ref == self.view.block
+        p.setPen(QPen(SEL if picked else QColor("#2f3640"), 2.4 if picked else 1.4))
+        p.setBrush(QBrush(QColor("#fdf1d8" if self.edited else "#eef3f8")))
         if self.type_name == "port":
             p.setBrush(QBrush(QColor("#f4f1e6")))
         p.drawRoundedRect(self.rect, 6, 6)
         if self.subsystem:  # a double outline marks a box with a diagram inside
             p.drawRoundedRect(self.rect.adjusted(4, 4, -4, -4), 4, 4)
+        p.setPen(QColor("#2f3640"))
         f = QFont()
         f.setBold(True)
         p.setFont(f)
@@ -187,6 +189,8 @@ class BlockItem(QGraphicsItem):
         p.drawText(r, Qt.AlignCenter, p.fontMetrics().elidedText(self.type_name, Qt.ElideRight, int(r.width())))
 
     def mousePressEvent(self, ev):
+        if self.type_name != "port":
+            self.view.blockClicked.emit(self.ref)
         if self.out_net:
             self.view.netClicked.emit(self.out_net)
 
@@ -199,6 +203,7 @@ class BlockItem(QGraphicsItem):
 class DiagramView(QGraphicsView):
     netClicked = Signal(str)
     levelChanged = Signal(str)
+    blockClicked = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -208,6 +213,8 @@ class DiagramView(QGraphicsView):
         self.setBackgroundBrush(QBrush(QColor("white")))
         self.nets: dict[str, NetItem] = {}
         self.selected: str | None = None
+        self.block: str | None = None  # block whose parameters are shown
+        self.edited: set[str] = set()  # blocks with changes that are not saved yet
         self.full_graph = None
         self.level = ""  # designator of the subsystem being shown; "" is the top diagram
 
@@ -223,6 +230,10 @@ class DiagramView(QGraphicsView):
         self.show_graph(self.full_graph)
         if self.selected in self.nets:  # otherwise leave it: selecting it would leave this level
             self.select(self.selected)
+
+    def select_block(self, ref: str | None) -> None:
+        self.block = ref
+        self.scene().update()
 
     def show_graph(self, graph) -> None:
         self.full_graph = graph

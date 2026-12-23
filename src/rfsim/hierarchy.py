@@ -18,6 +18,7 @@ budget and the plots see one flat netlist:
 from __future__ import annotations
 
 import copy
+import re
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,6 +38,7 @@ class Subsystem:
     title: str
     file: str
     pins: list[Pin]
+    props: dict[str, str]
 
 
 def is_subsystem(el: Element) -> bool:
@@ -114,7 +116,7 @@ def _expand(netlist: Netlist, folder: Path, prefix: str, top: Netlist, test_sour
                 props["file"] = str(path.parent / name)
             elements.append(Element(f"{el.refdes}.{e.refdes}", e.type,
                                     [Pin(p.number, p.name, outer(p.net)) for p in e.pins], props))
-        top.subsystems[full] = Subsystem(full, el.type, sub.title or path.stem, str(path), list(el.pins))
+        top.subsystems[full] = Subsystem(full, el.type, sub.title or path.stem, str(path), list(el.pins), dict(el.props))
     return elements
 
 
@@ -136,14 +138,38 @@ def _match_ports(full: str, el: Element, sub: Netlist, ground: str, path: Path) 
     return ports
 
 
-def _apply_params(full: str, el: Element, inner: list[Element]) -> None:
-    text = el.props.get("params", "")
-    by_ref = {e.refdes: k for k, e in enumerate(inner)}
-    for tok in shlex.split(text.replace(";", " ").replace(",", " ")):
+def split_params(text: str) -> dict[str, str]:
+    """``"A1.gain=20, X1.type='Bessel'"`` -> ``{"A1.gain": "20", "X1.type": "Bessel"}``.
+    Entries are separated by blanks, commas or semicolons; quotes protect those in a value."""
+    lex = shlex.shlex(text, posix=True, punctuation_chars=False)
+    lex.whitespace, lex.whitespace_split, lex.commenters = " \t\r\n,;", True, ""
+    out = {}
+    for tok in lex:
         target, eq, value = tok.partition("=")
+        if not eq or "." not in target:
+            raise ValueError(f"params must look like A1.gain=20, got {tok!r}")
+        out[target] = value
+    return out
+
+
+def join_params(params: dict[str, str]) -> str:
+    """The inverse of :func:`split_params`."""
+    def quote(v: str) -> str:
+        if not re.search(r"[\s,;'\"\\]", v):
+            return v
+        return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+    return " ".join(f"{k}={quote(v)}" for k, v in params.items())
+
+
+def _apply_params(full: str, el: Element, inner: list[Element]) -> None:
+    try:
+        params = split_params(el.props.get("params", ""))
+    except ValueError as exc:
+        raise ValueError(f"{full}: {exc}") from None
+    by_ref = {e.refdes: k for k, e in enumerate(inner)}
+    for target, value in params.items():
         ref, _, prop = target.rpartition(".")
-        if not eq or not ref:
-            raise ValueError(f"{full}: params must look like A1.gain=20, got {tok!r}")
         if ref not in by_ref:
             raise ValueError(f"{full}: params sets {target}, but the sub-diagram has no block {ref!r}")
         e = inner[by_ref[ref]]

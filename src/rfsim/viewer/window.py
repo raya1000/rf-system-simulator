@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, Q
 from ..plots import component_spectrum, waveform_window
 from ..units import parse_value
 from .diagram import DiagramView
+from .param_pane import ParamPane
 from .sweep_pane import SweepPane
 
 pg.setConfigOptions(antialias=True, background="w", foreground="k")
@@ -41,13 +42,15 @@ def _label(fc: float) -> str:
     return f"{fc / s:.6g} {u}"
 
 
-def _simulate(path: str, settings: dict, box: list) -> None:
+def _simulate(path: str, settings: dict, box: list, edits: dict | None = None) -> None:
     """Runs on a worker thread; the GUI thread polls ``box`` for the outcome."""
-    import rfsim
+    from ..edits import load_edited
+    from ..engine import run_netlist
 
     t = time.perf_counter()
     try:
-        box.append(("done", rfsim.run(path, **settings), time.perf_counter() - t))
+        res = run_netlist(load_edited(path, edits), base_dir=str(Path(path).parent), **settings)
+        box.append(("done", res, time.perf_counter() - t))
     except Exception as exc:  # shown to the user, the window stays up
         box.append(("failed", f"{type(exc).__name__}: {exc}\n\n{traceback.format_exc(limit=4)}", 0.0))
 
@@ -206,7 +209,12 @@ class ViewerWindow(QMainWindow):
         self.report.setFont(f)
         self.tabs.addTab(self.report, "Report")
         split.addWidget(self.tabs)
-        split.setSizes([260, 1240])
+        self.params = ParamPane()
+        self.params.edited.connect(self._params_edited)
+        self.params.saveRequested.connect(self.save_edits)
+        self.diagram.blockClicked.connect(self.show_block)
+        split.addWidget(self.params)
+        split.setSizes([240, 960, 300])
         outer.addWidget(split)
         outer.setSizes([260, 640])
         self.setCentralWidget(outer)
@@ -220,6 +228,58 @@ class ViewerWindow(QMainWindow):
             name = Path(self.path).name + (f" > {level.replace('.', ' > ')}" if level else "")
             self.setWindowTitle(f"rfsim viewer: {name}")
 
+    # ------------------------------------------------------------ parameters
+    def show_block(self, ref: str) -> None:
+        self.params.show_block(ref)
+        self.diagram.select_block(self.params.ref)
+
+    def _params_edited(self):
+        self._mark_edited()
+        self.run()
+
+    def _mark_edited(self):
+        self.diagram.edited = {k.rpartition(".")[0] for k in self.params.edits}
+
+    def save_edits(self) -> bool:
+        """Write the unsaved parameter changes to the schematic and the JSON circuit."""
+        from ..edits import save_edits
+
+        if not self.params.edits:
+            return True
+        try:
+            saved = save_edits(self.path, self.params.edits)
+        except (OSError, ValueError, KeyError) as exc:
+            QMessageBox.warning(self, "Save to schematic", f"Nothing was saved:\n\n{exc}")
+            return False
+        names = " and ".join(f.name for f in saved.files)
+        self.params.saved(f"Saved to {names}.")
+        self._mark_edited()
+        if self.result is not None:
+            self.diagram.show_graph(self.result.graph)
+            self.diagram.select(self.net)
+        self.statusBar().showMessage(f"Saved to {names}")
+        if saved.problem:
+            QMessageBox.warning(self, "Save to schematic",
+                                f"The changes were saved to the JSON circuit only: {saved.problem}.\n\n"
+                                "The next Simulate in schematic-capture will overwrite them.")
+        return True
+
+    def _settle_edits(self) -> bool:
+        """Before leaving the diagram: save or drop unsaved changes. False means stay."""
+        if not self.params.edits:
+            return True
+        btn = QMessageBox.question(self, "Parameter changes", "Save the parameter changes to the schematic?",
+                                   QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Save)
+        if btn == QMessageBox.Save:
+            return self.save_edits()
+        return btn == QMessageBox.Discard
+
+    def closeEvent(self, ev):
+        if self._settle_edits():
+            ev.accept()
+        else:
+            ev.ignore()
+
     # ------------------------------------------------------------ running
     def _open_dialog(self):
         path, _ = QFileDialog.getOpenFileName(self, "Open diagram", self.path or "", "schemcap JSON (*.json)")
@@ -227,6 +287,11 @@ class ViewerWindow(QMainWindow):
             self.open_diagram(path)
 
     def open_diagram(self, path: str, select_net: str | None = None) -> None:
+        if not self._settle_edits():
+            return
+        self.params.edits = {}
+        self.params.ref = self.diagram.block = None
+        self._mark_edited()
         if self._watcher.files():
             self._watcher.removePaths(self._watcher.files())
         self.diagram.level = ""
@@ -262,7 +327,8 @@ class ViewerWindow(QMainWindow):
         self.act_run.setEnabled(False)
         self.statusBar().showMessage(f"Simulating {Path(self.path).name}…")
         self._box: list = []
-        self._thread = threading.Thread(target=_simulate, args=(self.path, settings, self._box), daemon=True)
+        self._thread = threading.Thread(target=_simulate, args=(self.path, settings, self._box, dict(self.params.edits)),
+                                        daemon=True)
         self._thread.start()
         self._poll.start()
 
@@ -316,9 +382,13 @@ class ViewerWindow(QMainWindow):
         g = res.graph
         self.diagram.show_graph(g)
         self.sweep.set_result(res)
+        self.params.set_result(res, self.path)
+        self.diagram.select_block(self.params.ref)
         # sub-diagrams and S-parameter files count as part of the diagram
         used = set(g.netlist.files) | {str(b.path) for b in g.blocks.values() if hasattr(b, "path")}
-        self._watcher.addPaths(sorted(used - set(self._watcher.files()))) if used else None
+        new = sorted(used - set(self._watcher.files()))
+        if new:
+            self._watcher.addPaths(new)
         self.netlist.blockSignals(True)
         self.netlist.clear()
         for net in g.nets_in_order():
@@ -406,7 +476,7 @@ class ViewerWindow(QMainWindow):
         sig = self._sig()
         if sig is None:
             return
-        rows = sig.table()
+        rows = [(f, pw) for f, pw in sig.table() if math.isfinite(pw)]  # a silent carrier is -inf dBm
         if not rows:
             return
         fmax = max(f for f, _ in rows) or sig.fs / 2

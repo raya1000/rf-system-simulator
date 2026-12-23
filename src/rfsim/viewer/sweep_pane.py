@@ -13,6 +13,7 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QComboBox, QFileDialog, QGridLayout, QLabel, QLineEdit, QPlainTextEdit,
                                QPushButton, QSplitter, QVBoxLayout, QWidget)
 
+from ..edits import load_edited
 from ..sweep import (SweepResult, axis_scale, default_measures, format_sweep, header, parse_measures,
                      parse_sweep_directive, parse_values, run_sweep, write_csv)
 
@@ -20,13 +21,15 @@ COLOURS = ["#1f77b4", "#d62728", "#2ca02c", "#9467bd", "#ff7f0e", "#17becf", "#8
 NOT_SWEPT = {"file", "params", "inputs"}
 
 
-def _worker(path: str, params: dict, measures: list[str], settings: dict, box: list, stop: threading.Event):
+def _worker(path: str, params: dict, measures: list[str], settings: dict, box: list, stop: threading.Event,
+            edits: dict):
     def progress(i, n):
         box.append(("progress", i, n))
         return not stop.is_set()
 
     try:
-        box.append(("done", run_sweep(path, params, measures, progress, **settings)))
+        box.append(("done", run_sweep(load_edited(path, edits), params, measures, progress,
+                                          base_dir=str(Path(path).parent), **settings)))
     except Exception as exc:  # shown in the pane
         box.append(("failed", f"{type(exc).__name__}: {exc}\n\n{traceback.format_exc(limit=3)}"))
 
@@ -147,7 +150,8 @@ class SweepPane(QWidget):
         self.bt_run.setText("Stop")
         self.lbl.setText("running…")
         self._thread = threading.Thread(target=_worker, daemon=True, args=(
-            self._window.path, params, measures, settings, self._box, self._stop))
+            self._window.path, params, measures, settings, self._box, self._stop,
+            dict(self._window.params.edits)))
         self._thread.start()
         self._timer.start()
 

@@ -80,6 +80,18 @@ A subsystem is drawn with a double outline. Double-click it to open the
 diagram inside, and use "Up a level" to go back; picking an inner net in the
 list opens its level by itself.
 
+**Block parameters.** Click a block to see its parameters on the right. Type a
+new value and the diagram runs again with it; changed blocks turn yellow, and
+the changes also apply to sweeps. Blank values show the default in use, and
+greyed names were not used by the last run. The files stay as they are until
+"Save to schematic", which writes the values to the `.schx` beside the JSON and
+to the JSON itself. An open schematic-capture window picks them up.
+
+A change to a block inside a subsystem applies to that copy only: it is saved in
+the `params` of the subsystem block in the top diagram.
+
+![Editing a filter inside a subsystem](docs/viewer_edit.png)
+
 The toolbar overrides `fs`, `tstop`, noise and mode for a run (F5). With
 "Re-run on save" on, the viewer simulates again whenever the JSON file
 (or a sub-diagram or S-parameter file it uses) changes, so re-exporting from schematic-capture refreshes it and keeps the
@@ -340,7 +352,7 @@ as usual.
 - Channel delays are rounded to whole samples, and a frequency offset is not
   applied in direct passband mode.
 - The viewer lays the diagram out itself, because the JSON has no symbol
-  positions; it does not edit the diagram.
+  positions; it edits parameters, not parts or wiring.
 - The RF budget runs in envelope mode only.
 - S-parameter blocks are matched and one-way: mismatch ripple and reverse
   transmission are not modeled.

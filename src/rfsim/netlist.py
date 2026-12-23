@@ -37,6 +37,9 @@ class Netlist:
     nets: list[str]
     elements: list[Element]
     directives: str = ""
+    subsystems: dict = field(default_factory=dict)  # full refdes -> hierarchy.Subsystem, after flatten()
+    files: list[str] = field(default_factory=list)  # sub-diagrams read by flatten()
+    notes: list[str] = field(default_factory=list)
 
     def element(self, refdes: str) -> Element:
         for e in self.elements:

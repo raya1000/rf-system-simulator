@@ -187,6 +187,6 @@
       }
     }
   ],
-  "directives": ".sim fs=100k tstop=10m",
+  "directives": ".sim fs=100k tstop=10m\n.sweep AT1.db=30:5:90 A1.gain=10,20,30 measure=power(N006,10M),nf",
   "modelFiles": []
 }

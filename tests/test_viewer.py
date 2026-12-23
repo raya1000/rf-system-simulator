@@ -117,3 +117,54 @@ def test_launch_starts_a_separate_process(monkeypatch):
     cmd, kw = calls[0]
     assert cmd[1:3] == ["-m", "rfsim.viewer"] and Path(cmd[3]).is_absolute() and cmd[-2:] == ["--net", "IFA"]
     assert kw.get("start_new_session") or kw.get("creationflags")
+
+
+def test_subsystems_open_on_double_click_and_from_the_net_list(app):
+    win = ViewerWindow(watch=True)
+    win.resize(1400, 850)
+    win.show()
+    wait_run(win, lambda: win.open_diagram(str(EXAMPLES / "receiver.json"), select_net="IFOUT"))
+    d = win.diagram
+    assert d.level == "" and set(d.nets) == {"ANT", "LO", "IF1", "IF2", "IFOUT"}
+    box = next(i for i in d.scene().items() if getattr(i, "ref", "") == "U1")
+    QTest.mouseDClick(d.viewport(), Qt.LeftButton, pos=d.mapFromScene(box.rect.center()))
+    QTest.qWait(50)
+    assert d.level == "U1" and "U1.N002" in d.nets and "ANT" in d.nets  # ANT comes in through a port
+    assert win.act_up.isVisible()
+    win.show_net("U1.N002")
+    assert d.selected == "U1.N002" and d.level == "U1"
+    win.show_net("U2.N001")  # picked in the list: the drawing follows
+    assert d.level == "U2" and win.net == "U2.N001"
+    win.act_up.trigger()
+    assert d.level == "" and not win.act_up.isVisible()
+    watched = {Path(f).name for f in win._watcher.files()}
+    assert {"receiver.json", "front_end.json", "if_strip.json", "lna.s2p"} <= watched
+    win.close()
+
+
+def test_sweep_pane_runs_stops_and_saves(app, tmp_path):
+    win = ViewerWindow(watch=False)
+    win.show()
+    wait_run(win, lambda: win.open_diagram(str(EXAMPLES / "simple_rx.json")))
+    pane = win.sweep
+    assert pane.cb_param[0].currentText() == "AT1.db" and pane.ed_values[1].text() == "10,20,30"
+
+    def wait(action):
+        loop = QEventLoop()
+        pane.finished.connect(loop.quit)
+        QTimer.singleShot(60000, loop.quit)
+        action()
+        loop.exec()
+        pane.finished.disconnect(loop.quit)
+
+    pane.ed_values[0].setText("50,70")
+    wait(pane.run)
+    assert len(pane.result.data) == 6 and "AT1.db" in pane.table.toPlainText()
+    assert [Path(f).name for f in pane.save(str(tmp_path / "s.csv"))] == ["s.csv", "s.png"]
+    pane.ed_values[0].setText("0:0.1:90")
+    wait(lambda: (pane.run(), QTimer.singleShot(200, pane._run_or_stop)))
+    assert 0 < len(pane.result.data) < 2703  # stopped early, finished points kept
+    pane.ed_measure.setText("colour")
+    wait(pane.run)
+    assert "unknown measurement" in pane.table.toPlainText()
+    win.close()

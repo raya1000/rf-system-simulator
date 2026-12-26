@@ -57,6 +57,28 @@ rfsim run examples/agc_am.json            # AGC on a fading AM signal
 pytest
 ```
 
+### Single-file copy for sharing
+
+[`dist/rfsim_app.py`](dist/rfsim_app.py) is the whole simulator in one file:
+command line, viewer and example diagrams. To share it, send that file. The
+other person needs Python 3.11 or later and the libraries:
+
+```bash
+python -m pip install numpy scipy matplotlib PySide6 pyqtgraph
+python rfsim_app.py examples                  # writes the example diagrams to examples/
+python rfsim_app.py examples/receiver.json    # opens the viewer
+python rfsim_app.py run examples/receiver.json   # also: sweep, ber
+```
+
+Send any S-parameter, WAV or sub-diagram files a diagram uses along with it.
+Put the file next to `schemcap_app.py` and Simulate (F9) in schematic-capture
+finds it.
+
+The file is generated: change the package, then run
+`python tools/build_single_file.py` and commit the result with the change. A
+test fails when the committed copy is out of date
+(`python tools/build_single_file.py --check` checks it too).
+
 ### Viewer window
 
 ```bash

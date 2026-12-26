@@ -18,7 +18,9 @@ from pathlib import Path
 
 def launch(diagram: str | Path, net: str | None = None, auto_rerun: bool = True) -> subprocess.Popen:
     """Open the viewer for ``diagram`` in a new process and return at once."""
-    cmd = [sys.executable, "-m", "rfsim.viewer", str(Path(diagram).resolve())]
+    single_file = getattr(sys.modules["rfsim"], "SINGLE_FILE", None)  # set by the one-file build
+    start = [single_file, "view"] if single_file else ["-m", "rfsim.viewer"]
+    cmd = [sys.executable, *start, str(Path(diagram).resolve())]
     if net:
         cmd += ["--net", net]
     if not auto_rerun:

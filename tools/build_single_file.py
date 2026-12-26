@@ -102,8 +102,9 @@ def _libraries_ok(viewer):
     names = ["numpy", "scipy", "matplotlib"] + (["PySide6", "pyqtgraph"] if viewer else [])
     missing = [n for n in names if importlib.util.find_spec(n) is None]
     if missing:
+        python = sys.executable.replace("pythonw.exe", "python.exe")  # pythonw would show no output
         print("The RF simulator needs more Python libraries. Install them with\\n\\n"
-              f'    "{sys.executable}" -m pip install {" ".join(missing)}\\n\\n'
+              f'    "{python}" -m pip install {" ".join(missing)}\\n\\n'
               "and try again.", file=sys.stderr)
     return not missing
 

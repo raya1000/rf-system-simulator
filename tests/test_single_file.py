@@ -33,7 +33,7 @@ def test_examples_then_run_match_the_package(bundle, tmp_path):
     # receiver.json also needs its sub-diagrams and S-parameter files
     out = py(bundle, "run", "ex/receiver.json", "--no-plot", cwd=tmp_path)
     assert out.returncode == 0, out.stderr
-    for line in rfsim.run(ROOT / "examples" / "receiver.json").report().splitlines():
+    for line in rfsim.run(ROOT / "examples" / "receiver.json").report(min_dbm=-180).splitlines():
         assert line in out.stdout
 
 

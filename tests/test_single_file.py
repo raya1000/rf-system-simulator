@@ -79,3 +79,12 @@ def test_launch_from_the_single_file(monkeypatch):
 def test_committed_copy_is_current():
     assert build_single_file.is_current(), (
         "dist/rfsim_app.py does not match the package: run python tools/build_single_file.py and commit it")
+
+
+def test_file_starts_with_the_filled_in_header(bundle):
+    import rfsim
+
+    lines = bundle.read_text(encoding="utf-8").splitlines()
+    assert lines[1:3] == ["# rfsim_app.py", f"# {rfsim.__date__}  Revision {rfsim.__version__}"]
+    wanted = (ROOT / "tools" / "header.txt").read_text(encoding="utf-8").splitlines()[2:]
+    assert [line[2:] for line in lines[3:3 + len(wanted)]] == wanted

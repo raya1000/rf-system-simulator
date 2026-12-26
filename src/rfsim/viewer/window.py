@@ -194,7 +194,9 @@ class ViewerWindow(QMainWindow):
         self.p_eye_q = pg.PlotWidget(title="eye, Q")
         for p in (self.p_const, self.p_eye_i, self.p_eye_q):
             p.showGrid(x=True, y=True, alpha=0.3)
-            plots.addWidget(p)
+            # equal stretch: without it a plot that was hidden returns at its old, narrower width
+            plots.addWidget(p, 1)
+        self.p_eye_q.setYLink(self.p_eye_i)
         lay.addLayout(plots)
         self.tab_digital = w
         self.tabs.addTab(w, "Constellation and eye")
@@ -569,19 +571,23 @@ class ViewerWindow(QMainWindow):
                               symbolPen=pg.mkPen(RED, width=2), symbolBrush=None)
             self.p_const.setTitle(f"constellation ({m.scheme})")
             self.p_const.getViewBox().setAspectLocked(True)
-        self._eye(self.p_eye_i, m.eye, BLUE, "frequency eye" if fsk else "eye, I")
+        eyes = [m.eye] if m.eye_q is None else [m.eye, m.eye_q]
+        span = min(np.min(e) for e in eyes), max(np.max(e) for e in eyes)
+        self._eye(self.p_eye_i, m.eye, BLUE, "frequency eye" if fsk else "eye, I", span)
         if m.eye_q is not None:
-            self._eye(self.p_eye_q, m.eye_q, GREEN, "eye, Q")
+            self._eye(self.p_eye_q, m.eye_q, GREEN, "eye, Q", span)
             self.p_eye_q.show()
         else:
             self.p_eye_q.hide()
 
     @staticmethod
-    def _eye(p, traces, colour, title):
+    def _eye(p, traces, colour, title, span):
+        """Draw one eye. ``span`` is the (lowest, highest) level that auto-ranging must fit."""
         n = traces.shape[1]
         t = np.tile(np.append(np.linspace(-1, 1, n), np.nan), traces.shape[0])
         y = np.hstack([traces, np.full((traces.shape[0], 1), np.nan)]).ravel()
         p.plot(t, y, pen=pg.mkPen(colour, width=1), connect="finite")
+        p.plot([0, 0], list(span), pen=pg.mkPen(0, 0, 0, 0))  # invisible; gives I and Q the same extent
         p.setTitle(title)
         p.setLabel("bottom", "time (symbols)")
 

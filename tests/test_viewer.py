@@ -251,3 +251,44 @@ def test_clicking_a_loop_shows_how_it_did(app):
     win.params.show_block("PLL1")
     assert "locked at" in win.params.title.text()
     win.close()
+
+
+def test_eye_plots_keep_equal_widths_and_scales(app):
+    win = ViewerWindow(watch=False)
+    win.resize(1500, 900)
+    win.show()
+    plots = (win.p_const, win.p_eye_i, win.p_eye_q)
+
+    def show(name):
+        wait_run(win, lambda: win.open_diagram(str(EXAMPLES / name)))
+        win.tabs.setCurrentWidget(win.tab_digital)
+        QTest.qWait(100)
+
+    def check():
+        widths = [p.width() for p in plots]
+        assert max(widths) - min(widths) <= 2, widths
+        lo, hi = win.p_eye_i.viewRange()[1]
+        assert win.p_eye_q.viewRange()[1] == pytest.approx([lo, hi], abs=0.02)
+        m = win.result.measurements["U2"]
+        assert lo <= min(m.eye.min(), m.eye_q.min()) and hi >= max(m.eye.max(), m.eye_q.max())
+
+    show("qpsk_ber.json")
+    check()
+    show("gmsk_fading.json")  # no Q eye, so its plot is hidden
+    assert win.p_eye_q.isHidden()
+    show("qpsk_ber.json")
+    check()
+    # after zooming, the "A" button on either plot fits both eyes again
+    for p in plots[1:]:
+        p.setYRange(-0.2, 0.2)
+        QTest.qWait(50)
+        p.getPlotItem().autoBtnClicked()
+        QTest.qWait(50)
+        check()
+    # the other eye may be the larger one
+    m = win.result.measurements["U2"]
+    m.eye_q = 3 * m.eye_q
+    win._draw_digital()
+    QTest.qWait(50)
+    check()
+    win.close()

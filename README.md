@@ -82,6 +82,7 @@ test fails when the committed copy is out of date
 Every build starts with the text in `tools/header.txt`, with the file name,
 date and revision filled in. Raise `__version__` and `__date__` in
 `src/rfsim/__init__.py` with every delivery; they are the only place to change.
+Help > About in the viewer shows both.
 
 ### Viewer window
 

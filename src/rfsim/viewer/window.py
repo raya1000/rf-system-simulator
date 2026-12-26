@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, Q
                                QPlainTextEdit, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget,
                                QToolBar, QVBoxLayout, QWidget)
 
+from .. import __date__, __version__
 from ..plots import component_spectrum, waveform_window
 from ..units import parse_value
 from .diagram import DiagramView
@@ -75,11 +76,22 @@ class ViewerWindow(QMainWindow):
         self._rerun_again = False
         self._watcher = QFileSystemWatcher(self)
         self._watcher.fileChanged.connect(self._file_changed)
+        self._build_menu()
         self._build_toolbar(settings or {}, watch)
         self._build_body()
         self.statusBar().showMessage("Open a schemcap-circuit JSON file (Ctrl+O)")
 
     # ------------------------------------------------------------ layout
+    def _build_menu(self):
+        self.menuBar().addMenu("&Help").addAction(QAction("&About", self, triggered=self.show_about))
+
+    def show_about(self) -> None:
+        QMessageBox.about(self, "About rfsim", (
+            f"<b>RF System Simulator (rfsim)</b><br>Revision {__version__}<br>Revision date: {__date__}"
+            "<br><br>Developed by Ray Anderson WB6TPU with assistance from Claude.ai"
+            "<br>Copyright (C) 2026 Raymond E. Anderson"
+            "<br>Licensed under the GNU General Public License v3 or later."))
+
     def _build_toolbar(self, settings: dict, watch: bool):
         tb = QToolBar("Run")
         tb.setMovable(False)

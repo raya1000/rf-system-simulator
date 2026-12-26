@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rfsim"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Python RF system simulator driven by schematic-capture block diagrams"
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26", "scipy>=1.11", "matplotlib>=3.8"]
@@ -15,6 +15,9 @@ viewer = ["PySide6>=6.6", "pyqtgraph>=0.13"]
 
 [project.scripts]
 rfsim = "rfsim.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "rfsim.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]

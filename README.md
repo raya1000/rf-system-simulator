@@ -124,7 +124,8 @@ the `params` of the subsystem block in the top diagram.
 
 ![Editing a filter inside a subsystem](docs/viewer_edit.png)
 
-The toolbar overrides `fs`, `tstop`, noise and mode for a run (F5). With
+The toolbar overrides `fs`, `tstop`, noise and mode for a run (F5). A blank `fs` or
+`tstop` box shows the value in use in grey, and its tooltip says where it comes from. With
 "Re-run on save" on, the viewer simulates again whenever the JSON file
 (or a sub-diagram or S-parameter file it uses) changes, so re-exporting from schematic-capture refreshes it and keeps the
 selected net. "Export plots" writes the same PNGs as `rfsim run`.

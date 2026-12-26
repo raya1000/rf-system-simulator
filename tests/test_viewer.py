@@ -15,6 +15,7 @@ from PySide6.QtCore import QEventLoop, QPoint, Qt, QTimer  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 
 import rfsim.viewer as viewer  # noqa: E402
+from rfsim.units import format_value, parse_value  # noqa: E402
 from rfsim.viewer.window import ViewerWindow  # noqa: E402
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
@@ -97,6 +98,47 @@ def test_settings_override_the_diagram_and_errors_are_reported(app, tmp_path):
     wait_run(win, lambda: win.open_diagram(str(bad)))
     assert "flux_capacitor" in win.report.toPlainText()
     assert win.tabs.currentWidget() is win.report
+    win.close()
+
+
+@pytest.mark.parametrize("value, text", [(100e3, "100k"), (10.7e6, "10.7Meg"), (2e9, "2G"), (0.2, "200m"),
+                                         (2.0, "2"), (20e-6, "20u"), (999999.99, "1Meg"), (0.0, "0")])
+def test_format_value_reads_back(value, text):
+    assert format_value(value) == text and parse_value(text) == pytest.approx(value)
+
+
+def test_blank_fs_and_tstop_boxes_show_the_values_in_use(app, tmp_path):
+    win = ViewerWindow(watch=False)
+    win.show()
+    shown = lambda: (win.ed_fs.placeholderText(), win.ed_tstop.placeholderText())  # noqa: E731
+    assert shown() == ("diagram", "diagram")  # nothing open yet
+    win.open_diagram(str(EXAMPLES / "qpsk_link.json"))
+    assert shown() == ("48k", "2")  # at once, before the run ends
+    wait_run(win, lambda: None)
+    assert shown() == ("48k", "2") and win.settings() == {}  # shown, not typed in
+    # a typed value leaves the diagram's value to come back to
+    win.ed_tstop.setText("1")
+    wait_run(win, win.run)
+    assert win.result.settings.tstop == 1 and shown() == ("48k", "2")
+    assert "Diagram: 2\nLast run: 1" in win.ed_tstop.toolTip()
+    win.ed_tstop.clear()
+    # no .sim line: the defaults, and in passband mode what the planner chose
+    data = json.loads((EXAMPLES / "simple_rx.json").read_text())
+    data["directives"] = ""
+    path = tmp_path / "plain.json"
+    path.write_text(json.dumps(data))
+    wait_run(win, lambda: win.open_diagram(str(path)))
+    assert shown() == ("100k", "10m") and "Not set in the diagram" in win.ed_fs.toolTip()
+    win.cb_mode.setCurrentText("passband")
+    wait_run(win, win.run)
+    assert parse_value(win.ed_fs.placeholderText()) == pytest.approx(win.result.settings.fs)
+    assert shown()[1] == "10u"
+    # a diagram that cannot run still shows its own values
+    data["directives"] = ".sim fs=20k tstop=5m"
+    data["elements"][0]["type"] = "flux_capacitor"
+    path.write_text(json.dumps(data))
+    wait_run(win, win.run)
+    assert shown() == ("20k", "5m")
     win.close()
 
 

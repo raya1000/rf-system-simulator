@@ -253,6 +253,19 @@ def test_clicking_a_loop_shows_how_it_did(app):
     win.close()
 
 
+def test_about_shows_the_revision_and_its_date(app, monkeypatch):
+    import rfsim
+    from rfsim.viewer import window
+    shown = []
+    monkeypatch.setattr(window.QMessageBox, "about", lambda _parent, title, text: shown.append(text))
+    win = ViewerWindow(watch=False)
+    help_menu = next(a.menu() for a in win.menuBar().actions() if a.text() == "&Help")
+    next(a for a in help_menu.actions() if a.text() == "&About").trigger()
+    assert len(shown) == 1
+    assert f"Revision {rfsim.__version__}" in shown[0] and rfsim.__date__ in shown[0]
+    win.close()
+
+
 def test_eye_plots_keep_equal_widths_and_scales(app):
     win = ViewerWindow(watch=False)
     win.resize(1500, 900)

@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, Q
 
 from .. import __date__, __version__
 from ..plots import component_spectrum, waveform_window
-from ..units import parse_value
+from ..units import format_value, parse_value
 from .diagram import DiagramView
 from .param_pane import ParamPane
 from .sweep_pane import SweepPane
@@ -70,6 +70,7 @@ class ViewerWindow(QMainWindow):
         self._pending_net: str | None = None
         self._thread: threading.Thread | None = None
         self._box: list = []
+        self._run_settings: dict = {}  # toolbar overrides of the latest run
         self._poll = QTimer(self)
         self._poll.setInterval(50)
         self._poll.timeout.connect(self._check_run)
@@ -105,9 +106,7 @@ class ViewerWindow(QMainWindow):
         tb.addSeparator()
         self.ed_fs = QLineEdit(str(settings.get("fs") or ""))
         self.ed_tstop = QLineEdit(str(settings.get("tstop") or ""))
-        for ed, tip in ((self.ed_fs, "sample rate, e.g. 100k"), (self.ed_tstop, "record length, e.g. 10m")):
-            ed.setPlaceholderText("diagram")
-            ed.setToolTip(f"{tip}; blank uses the diagram's .sim line")
+        for ed in (self.ed_fs, self.ed_tstop):
             ed.setMaximumWidth(90)
             ed.returnPressed.connect(self.run)
         self.cb_noise = QComboBox()
@@ -120,6 +119,7 @@ class ViewerWindow(QMainWindow):
         for w in (QLabel(" fs "), self.ed_fs, QLabel(" tstop "), self.ed_tstop, QLabel(" "),
                   self.cb_noise, self.cb_mode, QLabel("  "), self.chk_watch):
             tb.addWidget(w)
+        self._show_sim_values()
         tb.addSeparator()
         self.act_up = QAction("Up a level", self, triggered=self._up)
         self.act_up.setToolTip("Back to the diagram that holds this subsystem")
@@ -313,7 +313,39 @@ class ViewerWindow(QMainWindow):
         self._watcher.addPath(self.path)
         self._pending_net = select_net
         self.setWindowTitle(f"rfsim viewer: {Path(self.path).name}")
+        self._show_sim_values()
         self.run()
+
+    def _show_sim_values(self, res=None) -> None:
+        """Show in grey, in the blank fs and tstop boxes, the values a run uses.
+
+        They come from the diagram's .sim line, or from the finished run ``res``, where
+        the planner may have changed them. A box that was filled in for that run keeps
+        the diagram's value behind the typed one, to show when it is cleared."""
+        from ..edits import load_edited
+        from ..engine import settings_from
+
+        diagram = None
+        if self.path or res is not None:
+            try:
+                diagram = settings_from(res.graph.netlist if res is not None else load_edited(self.path))
+            except Exception:  # an unreadable diagram: the run reports what is wrong with it
+                pass
+        for key, ed, tip in (("fs", self.ed_fs, "Sample rate in Hz, e.g. 100k"),
+                             ("tstop", self.ed_tstop, "Record length in seconds, e.g. 10m")):
+            tip += "; blank uses the diagram's .sim line"
+            shown = ""
+            if diagram is not None:
+                shown = format_value(getattr(diagram, key))
+                tip += (f"\nDiagram: {shown}" if getattr(diagram, f"{key}_given")
+                        else f"\nNot set in the diagram; the simulator's default is {shown}")
+            if res is not None:
+                used = format_value(getattr(res.settings, key))
+                tip += f"\nLast run: {used}"
+                if key not in self._run_settings:
+                    shown = used
+            ed.setPlaceholderText(shown or "diagram")
+            ed.setToolTip(tip)
 
     def settings(self) -> dict:
         s = {}
@@ -338,6 +370,7 @@ class ViewerWindow(QMainWindow):
         except ValueError as exc:
             QMessageBox.warning(self, "Settings", str(exc))
             return
+        self._run_settings = settings
         self.act_run.setEnabled(False)
         self.statusBar().showMessage(f"Simulating {Path(self.path).name}…")
         self._box: list = []
@@ -366,6 +399,7 @@ class ViewerWindow(QMainWindow):
 
     def _on_failed(self, msg: str):
         self.statusBar().showMessage("Simulation failed")
+        self._show_sim_values()
         self.report.setPlainText(msg)
         self.tabs.setCurrentWidget(self.report)
         self.finished_run.emit()
@@ -393,6 +427,7 @@ class ViewerWindow(QMainWindow):
         keep = self._pending_net or self.net
         self._pending_net = None
         self.result = res
+        self._show_sim_values(res)
         g = res.graph
         self.diagram.show_graph(g)
         self.sweep.set_result(res)

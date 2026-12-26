@@ -47,6 +47,15 @@ def parse_value(text: str | float | int) -> float:
     return value * _SUFFIX.get(suffix[0], 1.0)
 
 
+def format_value(v: float) -> str:
+    """Short text that :func:`parse_value` reads back: ``100k``, ``10.7Meg``, ``200m``."""
+    v = float(f"{v:.6g}")  # round first, so 999999.99 becomes 1Meg and not 1000k
+    for scale, suffix in ((1e9, "G"), (1e6, "Meg"), (1e3, "k"), (1.0, ""), (1e-3, "m"), (1e-6, "u"), (1e-9, "n")):
+        if abs(v) >= scale:
+            return f"{v / scale:.6g}{suffix}"
+    return f"{v:g}"
+
+
 def dbm_to_watts(p_dbm: float) -> float:
     return 10.0 ** ((p_dbm - 30.0) / 10.0)
 

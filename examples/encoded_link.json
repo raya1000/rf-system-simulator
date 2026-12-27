@@ -1,0 +1,94 @@
+{
+  "format": "schemcap-circuit",
+  "version": 1,
+  "title": "4B/5B coded data sent over a QPSK link",
+  "ground": "0",
+  "nets": [
+    "CODED",
+    "DATA",
+    "RX",
+    "TX"
+  ],
+  "elements": [
+    {
+      "refdes": "U1",
+      "type": "data_enc",
+      "pins": [
+        {
+          "number": 1,
+          "name": "out",
+          "net": "CODED"
+        }
+      ],
+      "props": {
+        "code": "4b5b",
+        "line": "nrz-l",
+        "bit_rate": "4800",
+        "data": "prbs15"
+      }
+    },
+    {
+      "refdes": "U2",
+      "type": "dig_mod",
+      "pins": [
+        {
+          "number": 1,
+          "name": "out",
+          "net": "TX"
+        },
+        {
+          "number": 2,
+          "name": "in",
+          "net": "CODED"
+        }
+      ],
+      "props": {
+        "scheme": "qpsk",
+        "fc": "145M",
+        "power": "10",
+        "symbol_rate": "3000",
+        "data": "external"
+      }
+    },
+    {
+      "refdes": "X1",
+      "type": "channel",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "TX"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "RX"
+        }
+      ],
+      "props": {
+        "loss": "110",
+        "ebn0": "12",
+        "bit_rate": "6000"
+      }
+    },
+    {
+      "refdes": "U3",
+      "type": "dig_demod",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "RX"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "DATA"
+        }
+      ],
+      "props": {}
+    }
+  ],
+  "directives": ".sim fs=96k tstop=1 settle=20m noise=1",
+  "modelFiles": []
+}

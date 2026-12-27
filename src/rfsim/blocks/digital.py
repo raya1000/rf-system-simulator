@@ -40,8 +40,54 @@ class DigitalParams:
         return self.text("data"), int(self.num("data_seed", 1))
 
 
+class DataInput:
+    """Data bits for a block, from a built-in pattern or from the baseband voltage at ``in``."""
+
+    data_defaults = {"data": "prbs15", "threshold": 0.5, "data_delay": 0.0}
+    _sampler: dg.BitSampler | None = None  # set when the data are external
+
+    def open_data(self, bit_rate: float) -> float:
+        """Get ready to read ``bit_rate`` bit/s. Returns the time at which bit 0 starts."""
+        if not self.external():
+            return 0.0
+        fs, delay = self.settings.fs, self.num("data_delay")
+        if delay < 0:
+            raise ValueError(f"{self.refdes}: data_delay cannot be negative")
+        self._sampler = dg.BitSampler(fs, bit_rate, delay, self.num("threshold"))
+        if fs / bit_rate < 2:
+            self.warn(f"only {fs / bit_rate:.2f} samples per bit at the data input; 2 or more advised")
+        return delay
+
+    def external(self) -> bool:
+        return self.text("data").lower() == dg.EXTERNAL
+
+    def unused_inputs(self):
+        return () if self.external() else ("in",)
+
+    def read_data(self, inputs) -> None:
+        """Take this frame's bits from the data input, if it is in use."""
+        if self._sampler is None:
+            return
+        s = self.settings
+        sig = inputs.get("in")
+        if sig is None or 0.0 not in sig.comps:
+            self.warn("data is external, but there is no baseband signal at pin in; every bit is 0")
+            return
+        if any(k > 0 for k in sig.comps):
+            self.warn("the data input carries RF carriers; only its baseband part is read")
+        self._sampler.feed(round(self.t0 * s.fs), sig.comps[0.0].real)
+        if self.t0 * s.fs + self.n >= s.n - 0.5 and self._sampler.problem():
+            self.warn(self._sampler.problem())
+
+    def bits(self, n: int) -> np.ndarray:
+        """The first ``n`` data bits."""
+        if self._sampler:
+            return self._sampler.bits(n)
+        return dg.data_bits(self.text("data"), n, int(self.num("data_seed", 1)))
+
+
 @register("dig_mod")
-class DigitalModulator(DigitalParams, Block):
+class DigitalModulator(DataInput, DigitalParams, Block):
     """Digital modulator with a built-in data source or an external data input.
 
     ``scheme``: bpsk, qpsk, 8psk, 16qam, 64qam, ook, 2fsk, 4fsk, msk, gmsk, gfsk.
@@ -59,59 +105,28 @@ class DigitalModulator(DigitalParams, Block):
 
     ports = {"in": IN, "out": OUT}
     choices = {**DigitalParams.choices, "data": (*dg.DATA_PATTERNS, dg.EXTERNAL)}
-    defaults = {"scheme": "qpsk", "data": "prbs15", "power": 0.0, "fc": 10e6, "phase": 0.0,
-                "threshold": 0.5, "data_delay": 0.0}
+    defaults = {"scheme": "qpsk", "power": 0.0, "fc": 10e6, "phase": 0.0, **DataInput.data_defaults}
 
     def __init__(self, element, settings):
         super().__init__(element, settings)
         sch = self.scheme()
         rs = self.symbol_rate()
-        self._sampler = None
-        self._start = 0.0  # when symbol 0 starts, s
-        if self.external():
-            rb, delay = rs * sch.bits, self.num("data_delay")
-            if delay < 0:
-                raise ValueError(f"{self.refdes}: data_delay cannot be negative")
-            self._sampler = dg.BitSampler(settings.fs, rb, delay, self.num("threshold"))
-            self._start = delay + 1 / rs
-            if settings.fs / rb < 2:
-                self.warn(f"only {settings.fs / rb:.2f} samples per bit at the data input; 2 or more advised")
+        # when symbol 0 starts, s: external data must be in before they are sent
+        self._start = self.open_data(rs * sch.bits) + (1 / rs if self.external() else 0.0)
         self.synth = dg.Synthesizer(self.shaping(), rs, lambda kmax: sch.points[self.labels(sch, kmax)])
         if settings.fs / self.symbol_rate() < 4:
             self.warn(f"only {settings.fs / self.symbol_rate():.2f} samples per symbol; 4 or more advised")
 
-    def external(self) -> bool:
-        return self.data()[0].lower() == dg.EXTERNAL
-
-    def unused_inputs(self):
-        return () if self.external() else ("in",)
-
     def labels(self, sch: dg.Scheme, kmax: int) -> np.ndarray:
         """Symbols 0..kmax of the data sent, as bit labels of ``sch``."""
-        n = (kmax + 1) * sch.bits
-        bits = self._sampler.bits(n) if self._sampler else dg.data_bits(self.data()[0], n, self.data()[1])
-        return dg.bits_to_labels(bits, sch.bits)
+        return dg.bits_to_labels(self.bits((kmax + 1) * sch.bits), sch.bits)
 
     def frequencies(self):
         return [self.num("fc")]
 
-    def _read_data(self, inputs) -> None:
-        """Take this frame's bits from the data input."""
-        s = self.settings
-        sig = inputs.get("in")
-        if sig is None or 0.0 not in sig.comps:
-            self.warn("data is external, but there is no baseband signal at pin in; every bit is 0")
-            return
-        if any(k > 0 for k in sig.comps):
-            self.warn("the data input carries RF carriers; only its baseband part is read")
-        self._sampler.feed(round(self.t0 * s.fs), sig.comps[0.0].real)
-        if self.t0 * s.fs + self.n >= s.n - 0.5 and self._sampler.problem():
-            self.warn(self._sampler.problem())
-
     def process(self, inputs):
         s = self.settings
-        if self._sampler:
-            self._read_data(inputs)
+        self.read_data(inputs)
         out = Signal(s.fs, self.n, s.z0, self.t0)
         amp = dbm_to_vpeak(self.num("power"), s.z0) * np.exp(1j * np.deg2rad(self.num("phase")))
         # times from whole sample numbers, so frames reproduce a single run exactly

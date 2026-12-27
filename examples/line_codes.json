@@ -1,0 +1,131 @@
+{
+  "format": "schemcap-circuit",
+  "version": 1,
+  "title": "Line codes: the same data in every code of the data encoder",
+  "ground": "0",
+  "nets": [
+    "B4B5",
+    "B8B10",
+    "BIPOLAR",
+    "DIFF_MANCH",
+    "MANCH",
+    "NRZ_I",
+    "NRZ_L"
+  ],
+  "elements": [
+    {
+      "refdes": "U1",
+      "type": "data_enc",
+      "pins": [
+        {
+          "number": 1,
+          "name": "out",
+          "net": "NRZ_L"
+        }
+      ],
+      "props": {
+        "code": "nrz-l",
+        "bit_rate": "1k",
+        "data": "prbs7"
+      }
+    },
+    {
+      "refdes": "U2",
+      "type": "data_enc",
+      "pins": [
+        {
+          "number": 1,
+          "name": "out",
+          "net": "NRZ_I"
+        }
+      ],
+      "props": {
+        "code": "nrz-i",
+        "bit_rate": "1k",
+        "data": "prbs7"
+      }
+    },
+    {
+      "refdes": "U3",
+      "type": "data_enc",
+      "pins": [
+        {
+          "number": 1,
+          "name": "out",
+          "net": "MANCH"
+        }
+      ],
+      "props": {
+        "code": "manchester",
+        "bit_rate": "1k",
+        "data": "prbs7"
+      }
+    },
+    {
+      "refdes": "U4",
+      "type": "data_enc",
+      "pins": [
+        {
+          "number": 1,
+          "name": "out",
+          "net": "DIFF_MANCH"
+        }
+      ],
+      "props": {
+        "code": "diff-manchester",
+        "bit_rate": "1k",
+        "data": "prbs7"
+      }
+    },
+    {
+      "refdes": "U5",
+      "type": "data_enc",
+      "pins": [
+        {
+          "number": 1,
+          "name": "out",
+          "net": "BIPOLAR"
+        }
+      ],
+      "props": {
+        "code": "bipolar",
+        "bit_rate": "1k",
+        "data": "prbs7"
+      }
+    },
+    {
+      "refdes": "U6",
+      "type": "data_enc",
+      "pins": [
+        {
+          "number": 1,
+          "name": "out",
+          "net": "B4B5"
+        }
+      ],
+      "props": {
+        "code": "4b5b",
+        "bit_rate": "1k",
+        "data": "prbs7"
+      }
+    },
+    {
+      "refdes": "U7",
+      "type": "data_enc",
+      "pins": [
+        {
+          "number": 1,
+          "name": "out",
+          "net": "B8B10"
+        }
+      ],
+      "props": {
+        "code": "8b10b",
+        "bit_rate": "1k",
+        "data": "prbs7"
+      }
+    }
+  ],
+  "directives": ".sim fs=32k tstop=1 noise=0",
+  "modelFiles": []
+}

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import zlib
 
 import numpy as np
@@ -15,6 +14,22 @@ from .base import IN, OUT, Block, register
 from .modulation import Demodulator
 
 SHAPING_PARAMS = ("scheme", "symbol_rate", "pulse", "alpha", "span", "bt", "h", "data", "data_seed")
+
+
+def upstream(graph, blk: Block, kind: type[Block]) -> Block | None:
+    """The nearest block of a ``kind`` on the signal path into ``blk``."""
+    net, seen = blk.pin_net("in"), set()
+    while net in graph.driver and net not in seen:
+        seen.add(net)
+        found = graph.blocks[graph.driver[net][0]]
+        if isinstance(found, kind):
+            return found
+        ins = [p.net for p in found.element.pins
+               if found.pin_role(p.name) == IN and found.canonical(p.name) not in found.unused_inputs()]
+        if not ins:
+            return None
+        net = ins[0]
+    return None
 
 
 class DigitalParams:
@@ -162,24 +177,9 @@ class DigitalDemodulator(DigitalParams, Demodulator):
 
     def link(self, graph) -> None:
         """Copy unset scheme parameters from the nearest dig_mod upstream."""
-        self.element = dataclasses.replace(self.element, props=dict(self.element.props))
-        net = self.pin_net("in")
-        seen = set()
-        while net in graph.driver and net not in seen:
-            seen.add(net)
-            ref, _ = graph.driver[net]
-            blk = graph.blocks[ref]
-            if isinstance(blk, DigitalModulator):
-                self._modulator = blk
-                for name in SHAPING_PARAMS:
-                    if not self.has(name) and blk.has(name):
-                        self.element.props[name] = blk.element.props[name]
-                        self.copied_from = ref
-                return
-            ins = [p.net for p in blk.element.pins if blk.pin_role(p.name) == IN]
-            if not ins:
-                return
-            net = ins[0]
+        self._modulator = upstream(graph, self, DigitalModulator)
+        if self._modulator is not None:
+            self.copy_params(self._modulator, SHAPING_PARAMS)
 
     def _sent_labels(self):
         """The known data to compare with: kmax -> bit labels of symbols 0..kmax."""

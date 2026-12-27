@@ -12,6 +12,17 @@ from .digital import DataInput, DigitalModulator
 from .loops import LoopStatus
 
 
+def make_encoder(blk: Block) -> LineEncoder:
+    """The code that the parameters of ``blk`` describe."""
+    try:
+        encoder = LineEncoder(blk.text("code"))
+        if encoder.block:
+            encoder = LineEncoder(blk.text("code"), blk.text("line"), blk.text("first_bit"))
+        return encoder
+    except ValueError as e:
+        raise ValueError(f"{blk.refdes}: {e}") from None
+
+
 @register("data_enc")
 class DataEncoder(DataInput, Block):
     """Codes data bits into a baseband line signal.
@@ -35,12 +46,7 @@ class DataEncoder(DataInput, Block):
 
     def __init__(self, element, settings):
         super().__init__(element, settings)
-        try:
-            self.encoder = LineEncoder(self.text("code"))
-            if self.encoder.block:
-                self.encoder = LineEncoder(self.text("code"), self.text("line"), self.text("first_bit"))
-        except ValueError as e:
-            raise ValueError(f"{self.refdes}: {e}") from None
+        self.encoder = make_encoder(self)
         rb = self.num("bit_rate")
         if rb <= 0:
             raise ValueError(f"{self.refdes}: bit_rate must be positive")

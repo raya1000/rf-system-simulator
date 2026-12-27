@@ -23,7 +23,8 @@ Powers are averages over the record after ``settle`` and include the noise in th
 envelope bandwidth. ``power(NET)`` follows whichever carrier is strongest, so give
 the frequency when leakage could overtake the wanted signal during a sweep.
 Budget measures take an optional output net, ``nf(N004)``, and digital ones an
-optional receiver, ``ber(U2)``. The loop measures take an optional block, ``lock(U3)``.
+optional receiver, ``ber(U2)``; ``ber`` also takes a data decoder. The loop measures take
+an optional block, ``lock(U3)``.
 
 A diagram can carry its own sweep in the directives field::
 
@@ -134,6 +135,11 @@ def measure(result: Result, text: str) -> float:
         if not rows:
             return -math.inf if name == "power" else math.nan
         return rows[0][1] if name == "power" else rows[0][0]
+    if name == "ber":  # a data decoder counts errors too; a digital receiver goes first
+        decoders = [r for r, st in result.loops.items() if "ber" in st.values]
+        ref = args[0] if args else None if result.measurements else next(iter(decoders), None)
+        if ref in decoders:
+            return result.loops[ref].values["ber"]
     if name in DIGITAL:
         return float(getattr(_pick(result, args[0] if args else None), DIGITAL[name]))
     if name in LOOPS:
@@ -162,6 +168,8 @@ def default_measures(result: Result) -> list[str]:
     """BER and EVM with a digital receiver, otherwise output power, gain and NF."""
     if result.measurements:
         return ["ber", "evm"]
+    if any("ber" in st.values for st in result.loops.values()):
+        return ["ber"]
     outs = result.graph.output_nets()
     out = [f"power({outs[-1]})"] if outs else []
     return out + (["gain", "nf"] if result.settings.mode == "envelope" else [])

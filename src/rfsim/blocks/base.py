@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -110,6 +110,15 @@ class Block:
         if self.has(name):
             return str(self.element.props[name]).strip()
         return str(self.defaults.get(name, default))
+
+    def copy_params(self, source: "Block", names) -> None:
+        """Take the values of parameters left blank here from ``source``."""
+        props = dict(self.element.props)
+        for name in names:
+            if not self.has(name) and source.has(name):
+                props[name] = source.element.props[name]
+                self.copied_from = source.refdes
+        self.element = replace(self.element, props=props)
 
     def warn(self, msg: str) -> None:
         msg = f"{self.refdes}: {msg}"

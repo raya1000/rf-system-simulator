@@ -245,6 +245,7 @@ print(format_ber("X1.ebn0", points))
 | `fm_det` | Discriminator | `fc`, `deviation` (Hz per output volt), `gain` |
 | `pm_det` | Phase detector | `fc`, `sensitivity`, `gain` |
 | `data_enc` | [Data encoder](#data-encoder): line and block codes (pins `in`, `out`) | `code`, `bit_rate`, `line`, `first_bit`, `high`, `low`, `data`, `data_seed`, `threshold`, `data_delay` |
+| `data_dec` | [Data decoder](#data-decoder) for `data_enc` signals (pins `in`, `out`) | `code`, `bit_rate`, `line`, `first_bit`, `polarity`: copied from the `data_enc` upstream unless set; `threshold` |
 | `dig_mod` | Digital modulator with built-in data or an external data input (pins `in`, `out`) | `scheme`, `fc`, `power` (average dBm), `symbol_rate`, `pulse`, `alpha`, `span`, `bt`, `h`, `data`, `data_seed`, `threshold`, `data_delay`, `phase` |
 | `dig_demod` | Measurement receiver (pins `in`, `out`) | `fc` (default: strongest carrier); scheme parameters copied from the `dig_mod` upstream unless set |
 | `channel` | Propagation channel (pins `in`, `out`) | `loss`, `ebn0` + `bit_rate` or `cn0`, `freq_offset`, `phase`, `delay`, `paths`, `fading` (none, rayleigh, rician), `doppler`, `k_factor` |
@@ -335,11 +336,34 @@ line follows from the code; the report and the viewer's parameter pane show it.
   code. The output is 0 V until then.
 - **Into a modulator:** set the `dig_mod`'s `data` to `external` and its `symbol_rate` to
   the pulse rate divided by its bits per symbol: 4800 bit/s in 4B/5B makes 6000 pulses/s,
-  so QPSK needs 3000. The BER of a `dig_demod` then counts code bits. Bipolar has three
+  so QPSK needs 3000. The BER of a `dig_demod` then counts code bits, that of a
+  `data_dec` after it the original data bits. Bipolar has three
   levels and a `dig_mod` reads two, so the run warns about that pair.
 
 `examples/line_codes.json` shows the same data in all seven codes and
-`examples/encoded_link.json` sends 4B/5B data over a QPSK link.
+`examples/encoded_link.json` sends 4B/5B data over a QPSK link and decodes them.
+
+## Data decoder
+
+`data_dec` recovers the data from a `data_enc` signal, wired straight to it or through a
+`dig_mod` and `dig_demod`. Its `out` pin carries them as 0/1 V NRZ, ready for the `in` pin
+of a `dig_mod` or `data_enc`, one bit (or one group of a block code) after they arrive.
+
+- **Settings:** blank ones are copied from the `data_enc` upstream. Without one, set `code`
+  and `bit_rate`, and `polarity` = `inverted` if the high level is the lower voltage.
+- **Synchronisation:** it does not use the known data. Over the record after `settle` it finds
+  the pulse timing (the best of 64 positions), the decision level (or set `threshold`; for bipolar it
+  applies to both signs) and the start of the code words, from the position that breaks
+  the fewest coding rules. Data that never change can leave the word start ambiguous.
+- **Decisions:** each pulse is averaged over its length, the matched filter for square
+  pulses. The Manchester codes compare the two halves of a bit. A block code word that is not
+  in the table is decoded as the nearest one that is.
+- **Results:** the report and the parameter pane show the BER of the original data against
+  what the encoder was given, and the code violations: a bit without its mid-bit change
+  (Manchester), two pulses of the same sign in a row (bipolar), a word that is not in the
+  table, or for 8B/10B wrong disparity. The NRZ codes have no rule to break. Use `ber(U5)` in a
+  sweep to plot the decoded BER.
+
 
 ## PLL and AGC loops
 
@@ -402,7 +426,7 @@ gives a family of curves. Results are printed and saved as `*_sweep.csv` and
 | `power(NET, F)` | The single spectral line at F |
 | `freq(NET)` | Frequency of the strongest carrier |
 | `gain`, `nf`, `iip3`, `oip3`, `snr` | RF budget totals (`snr` in 1 Hz); add `(NET)` to choose where the path ends |
-| `ber`, `evm`, `mer`, `offset` | Digital receiver; add `(REF)` to choose one |
+| `ber`, `evm`, `mer`, `offset` | Digital receiver; add `(REF)` to choose one. `ber` also takes a `data_dec` |
 | `lock`, `phase_error`, `pull` | PLL lock time (s), phase error (degrees rms), VCO offset (Hz) |
 | `agc_gain` | Mean AGC gain after `settle` |
 
@@ -473,7 +497,7 @@ as usual.
 - Detectors are ideal (no diode curve or limiter model).
 - `dig_demod` synchronises ideally from the known data. A `pll` can recover the
   carrier, but there is no blind timing recovery, no error correction or framing.
-- `data_enc` has no decoder to go with it, and sends data only: no idle, start or K
+- `data_enc` and `data_dec` handle data only: no idle, start or K
   (comma) symbols of 4B/5B and 8B/10B, and no zero substitution (HDB3, B8ZS).
 - Channel delays are rounded to whole samples, and a frequency offset is not
   applied in direct passband mode.

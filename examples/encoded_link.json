@@ -1,12 +1,13 @@
 {
   "format": "schemcap-circuit",
   "version": 1,
-  "title": "4B/5B coded data sent over a QPSK link",
+  "title": "4B/5B coded data sent over a QPSK link and decoded",
   "ground": "0",
   "nets": [
     "CODED",
     "DATA",
     "RX",
+    "RXC",
     "TX"
   ],
   "elements": [
@@ -79,6 +80,23 @@
           "number": 1,
           "name": "in",
           "net": "RX"
+        },
+        {
+          "number": 2,
+          "name": "out",
+          "net": "RXC"
+        }
+      ],
+      "props": {}
+    },
+    {
+      "refdes": "U4",
+      "type": "data_dec",
+      "pins": [
+        {
+          "number": 1,
+          "name": "in",
+          "net": "RXC"
         },
         {
           "number": 2,

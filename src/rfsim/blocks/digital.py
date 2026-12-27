@@ -42,36 +42,81 @@ class DigitalParams:
 
 @register("dig_mod")
 class DigitalModulator(DigitalParams, Block):
-    """Digital modulator with a built-in data source.
+    """Digital modulator with a built-in data source or an external data input.
 
     ``scheme``: bpsk, qpsk, 8psk, 16qam, 64qam, ook, 2fsk, 4fsk, msk, gmsk, gfsk.
     ``power`` is the average power in dBm at carrier ``fc``. ``data`` is
-    prbs7/9/11/15/20/23/31 or random. Shaping: ``pulse`` (rrc or rect for
+    prbs7/9/11/15/20/23/31, random or external. Shaping: ``pulse`` (rrc or rect for
     linear schemes, rect or gauss for FSK), ``alpha``, ``span``, ``bt``, and
     modulation index ``h`` for FSK (deviation of the outer tone = h Rs/2 x 3 for 4FSK).
+
+    With ``data`` external the bits come from the baseband voltage at ``in``: 1 above
+    ``threshold`` volts, 0 below, first bit first (the most significant of its symbol).
+    The bit rate is ``symbol_rate`` x bits per symbol and bit 0 starts at ``data_delay``.
+    A symbol is sent once all its bits are in, so the output is one symbol later than with
+    built-in data. Otherwise ``in`` is ignored and may be left open.
     """
 
-    ports = {"out": OUT}
-    defaults = {"scheme": "qpsk", "data": "prbs15", "power": 0.0, "fc": 10e6, "phase": 0.0}
+    ports = {"in": IN, "out": OUT}
+    choices = {**DigitalParams.choices, "data": (*dg.DATA_PATTERNS, dg.EXTERNAL)}
+    defaults = {"scheme": "qpsk", "data": "prbs15", "power": 0.0, "fc": 10e6, "phase": 0.0,
+                "threshold": 0.5, "data_delay": 0.0}
 
     def __init__(self, element, settings):
         super().__init__(element, settings)
         sch = self.scheme()
-        symbols, _ = dg.symbol_source(sch, *self.data())
-        self.synth = dg.Synthesizer(self.shaping(), self.symbol_rate(), symbols)
+        rs = self.symbol_rate()
+        self._sampler = None
+        self._start = 0.0  # when symbol 0 starts, s
+        if self.external():
+            rb, delay = rs * sch.bits, self.num("data_delay")
+            if delay < 0:
+                raise ValueError(f"{self.refdes}: data_delay cannot be negative")
+            self._sampler = dg.BitSampler(settings.fs, rb, delay, self.num("threshold"))
+            self._start = delay + 1 / rs
+            if settings.fs / rb < 2:
+                self.warn(f"only {settings.fs / rb:.2f} samples per bit at the data input; 2 or more advised")
+        self.synth = dg.Synthesizer(self.shaping(), rs, lambda kmax: sch.points[self.labels(sch, kmax)])
         if settings.fs / self.symbol_rate() < 4:
             self.warn(f"only {settings.fs / self.symbol_rate():.2f} samples per symbol; 4 or more advised")
+
+    def external(self) -> bool:
+        return self.data()[0].lower() == dg.EXTERNAL
+
+    def unused_inputs(self):
+        return () if self.external() else ("in",)
+
+    def labels(self, sch: dg.Scheme, kmax: int) -> np.ndarray:
+        """Symbols 0..kmax of the data sent, as bit labels of ``sch``."""
+        n = (kmax + 1) * sch.bits
+        bits = self._sampler.bits(n) if self._sampler else dg.data_bits(self.data()[0], n, self.data()[1])
+        return dg.bits_to_labels(bits, sch.bits)
 
     def frequencies(self):
         return [self.num("fc")]
 
+    def _read_data(self, inputs) -> None:
+        """Take this frame's bits from the data input."""
+        s = self.settings
+        sig = inputs.get("in")
+        if sig is None or 0.0 not in sig.comps:
+            self.warn("data is external, but there is no baseband signal at pin in; every bit is 0")
+            return
+        if any(k > 0 for k in sig.comps):
+            self.warn("the data input carries RF carriers; only its baseband part is read")
+        self._sampler.feed(round(self.t0 * s.fs), sig.comps[0.0].real)
+        if self.t0 * s.fs + self.n >= s.n - 0.5 and self._sampler.problem():
+            self.warn(self._sampler.problem())
+
     def process(self, inputs):
         s = self.settings
+        if self._sampler:
+            self._read_data(inputs)
         out = Signal(s.fs, self.n, s.z0, self.t0)
         amp = dbm_to_vpeak(self.num("power"), s.z0) * np.exp(1j * np.deg2rad(self.num("phase")))
         # times from whole sample numbers, so frames reproduce a single run exactly
         t = (round(self.t0 * s.fs) + np.arange(self.n)) / s.fs
-        x = amp * self.synth.envelope(t)
+        x = amp * self.synth.envelope(t - self._start)
         rng = s.noise_rng()
         if rng is not None:
             x = x + thermal_noise(self.n, KT0 * s.fs, s.z0, rng)
@@ -84,7 +129,7 @@ class DigitalDemodulator(DigitalParams, Demodulator):
     """Measurement receiver for ``dig_mod`` signals (like a vector signal analyser).
 
     Scheme and shaping parameters left blank are copied from the ``dig_mod``
-    upstream. ``fc`` picks the carrier (default: the strongest). Timing,
+    upstream; with external data the reference is the bits it read. ``fc`` picks the carrier (default: the strongest). Timing,
     carrier phase and frequency come from the record itself with the known
     data as reference (ideal, data-aided synchronisation; no tracking loops).
     Results: EVM, frequency offset, BER, constellation and eye. The output
@@ -98,6 +143,7 @@ class DigitalDemodulator(DigitalParams, Demodulator):
         self._buf: list[np.ndarray] = []
         self._full: Signal | None = None
         self.measurement: dg.Measurement | None = None
+        self._modulator: DigitalModulator | None = None  # the nearest one upstream
 
     def link(self, graph) -> None:
         """Copy unset scheme parameters from the nearest dig_mod upstream."""
@@ -109,6 +155,7 @@ class DigitalDemodulator(DigitalParams, Demodulator):
             ref, _ = graph.driver[net]
             blk = graph.blocks[ref]
             if isinstance(blk, DigitalModulator):
+                self._modulator = blk
                 for name in SHAPING_PARAMS:
                     if not self.has(name) and blk.has(name):
                         self.element.props[name] = blk.element.props[name]
@@ -118,6 +165,15 @@ class DigitalDemodulator(DigitalParams, Demodulator):
             if not ins:
                 return
             net = ins[0]
+
+    def _sent_labels(self):
+        """The known data to compare with: kmax -> bit labels of symbols 0..kmax."""
+        sch, (data, seed) = self.scheme(), self.data()
+        if data.lower() != dg.EXTERNAL:
+            return dg.symbol_source(sch, data, seed)[1]
+        if self._modulator is None:
+            raise ValueError(f"{self.refdes}: external data needs a dig_mod upstream to compare with")
+        return lambda kmax: self._modulator.labels(sch, kmax)
 
     def process(self, inputs):
         s = self.settings
@@ -131,7 +187,7 @@ class DigitalDemodulator(DigitalParams, Demodulator):
         z = np.concatenate(self._buf)
         self._buf = []
         start = int(round(s.settle * s.fs))
-        _, labels = dg.symbol_source(self.scheme(), *self.data())
+        labels = self._sent_labels()
         self.measurement, data = dg.receive(z, s.fs, self.symbol_rate(), self.shaping(), labels, start, self.refdes)
         if not self.measurement.ok:
             self.warn(self.measurement.note)

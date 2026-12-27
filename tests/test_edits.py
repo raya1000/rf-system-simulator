@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 import rfsim
-from rfsim.digital import DATA_PATTERNS, SCHEMES
+from rfsim.digital import DATA_PATTERNS, EXTERNAL, SCHEMES
 from rfsim.edits import load_edited, parameters, save_edits, spell_mega
 from rfsim.engine import run_netlist
 from rfsim.hierarchy import join_params, split_params
@@ -114,7 +114,8 @@ def test_digital_blocks_list_schemes_and_data_patterns(tmp_path):
 
     mod = rows("U1")
     assert mod["scheme"].choices == list(SCHEMES) and mod["scheme"].value == "qpsk"
-    assert mod["data"].choices == list(DATA_PATTERNS)
+    assert mod["data"].choices == [*DATA_PATTERNS, EXTERNAL]
+    assert not mod["threshold"].used and not mod["data_delay"].used  # only for external data
     assert (mod["data"].value, mod["data"].default, mod["data"].origin) == ("", "prbs15", "default")
     rx = rows(demod, {"U1.scheme": "16qam", "U1.data": "prbs9"})  # blank: follows the modulator
     assert (rx["scheme"].value, rx["scheme"].default, rx["scheme"].origin) == ("", "16qam", "from U1")

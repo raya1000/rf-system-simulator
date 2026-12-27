@@ -116,6 +116,10 @@ class Block:
         if msg not in self.warnings:
             self.warnings.append(msg)
 
+    def unused_inputs(self) -> tuple[str, ...]:
+        """Input pins this block ignores with its present parameters. They may be left open."""
+        return ()
+
     # -- simulation -------------------------------------------------------
     def process(self, inputs: dict[str, Signal]) -> dict[str, Signal]:
         raise NotImplementedError

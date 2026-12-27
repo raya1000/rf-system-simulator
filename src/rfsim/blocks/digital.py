@@ -20,8 +20,10 @@ SHAPING_PARAMS = ("scheme", "symbol_rate", "pulse", "alpha", "span", "bt", "h", 
 class DigitalParams:
     """Shared reading of the scheme and shaping parameters."""
 
+    choices = {"scheme": tuple(dg.SCHEMES), "data": dg.DATA_PATTERNS}
+
     def scheme(self) -> dg.Scheme:
-        return dg.scheme(self.text("scheme", "qpsk"))
+        return dg.scheme(self.text("scheme"))
 
     def shaping(self) -> dg.Shaping:
         sch = self.scheme()
@@ -35,7 +37,7 @@ class DigitalParams:
         return self.num("symbol_rate", 1200.0)
 
     def data(self) -> tuple[str, int]:
-        return self.text("data", "prbs15"), int(self.num("data_seed", 1))
+        return self.text("data"), int(self.num("data_seed", 1))
 
 
 @register("dig_mod")
@@ -50,7 +52,7 @@ class DigitalModulator(DigitalParams, Block):
     """
 
     ports = {"out": OUT}
-    defaults = {"power": 0.0, "fc": 10e6, "phase": 0.0}
+    defaults = {"scheme": "qpsk", "data": "prbs15", "power": 0.0, "fc": 10e6, "phase": 0.0}
 
     def __init__(self, element, settings):
         super().__init__(element, settings)
@@ -89,7 +91,7 @@ class DigitalDemodulator(DigitalParams, Demodulator):
     pin carries the recovered data as 0/1 V NRZ.
     """
 
-    defaults = {"f_low": 100.0}
+    defaults = {"scheme": "qpsk", "data": "prbs15", "f_low": 100.0}
 
     def __init__(self, element, settings):
         super().__init__(element, settings)
@@ -110,6 +112,7 @@ class DigitalDemodulator(DigitalParams, Demodulator):
                 for name in SHAPING_PARAMS:
                     if not self.has(name) and blk.has(name):
                         self.element.props[name] = blk.element.props[name]
+                        self.copied_from = ref
                 return
             ins = [p.net for p in blk.element.pins if blk.pin_role(p.name) == IN]
             if not ins:

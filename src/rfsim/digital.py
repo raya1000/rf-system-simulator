@@ -21,6 +21,7 @@ from scipy.special import erfc
 
 # ITU-T O.150 style generators: x^a + x^b + 1
 PRBS_TAPS = {7: (7, 6), 9: (9, 5), 11: (11, 9), 15: (15, 14), 20: (20, 3), 23: (23, 18), 31: (31, 28)}
+DATA_PATTERNS = (*(f"prbs{k}" for k in PRBS_TAPS), "random")
 _BIT_CACHE: dict[tuple[str, int], np.ndarray] = {}
 
 
@@ -189,7 +190,7 @@ class Shaping:
         self.pulse = self.pulse.lower()
         ok = ("rrc", "rect") if self.sch.kind == "linear" else ("rect", "gauss")
         if self.pulse not in ok:
-            raise ValueError(f"{self.sch.name}: pulse must be one of {', '.join(ok)}")
+            raise ValueError(f"{self.sch.name}: pulse must be one of {', '.join(ok)}, or blank for the usual one")
         self.half = 0.5 if self.pulse == "rect" else self.span / 2  # pulse half-width, symbols
         if self.pulse == "gauss":
             self._qtab = _gauss_q_table(self.bt, self.half)

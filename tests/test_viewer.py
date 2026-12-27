@@ -268,6 +268,28 @@ def test_click_a_block_edit_it_undo_and_save(app, tmp_path):
     assert win.close()
 
 
+def test_pick_scheme_and_data_pattern_from_lists(app):
+    win = ViewerWindow(watch=False)
+    win.show()
+    wait_run(win, lambda: win.open_diagram(str(EXAMPLES / "qpsk_link.json")))
+    pane = win.params
+    box = lambda key: pane.table.cellWidget([p.key for p in pane._rows].index(key), 1)  # noqa: E731
+    demod = next(r for r, b in win.result.graph.blocks.items() if b.type_name == "dig_demod")
+    pane.show_block("U1")
+    assert box("scheme").currentText() == "qpsk" and box("data").currentText() == "prbs15 (default)"
+    wait_run(win, lambda: box("scheme").setCurrentIndex(box("scheme").findData("16qam")))
+    wait_run(win, lambda: box("data").setCurrentIndex(box("data").findData("prbs9")))
+    assert pane.edits == {"U1.scheme": "16qam", "U1.data": "prbs9"}
+    pane.show_block(demod)
+    assert box("scheme").currentText() == "16qam (from U1)" and box("data").currentText() == "prbs9 (from U1)"
+    assert win.result.graph.blocks[demod].measurement.scheme == "16qam"
+    wait_run(win, lambda: box("data").setCurrentIndex(box("data").findData("prbs9")))
+    wait_run(win, lambda: box("data").setCurrentIndex(box("data").findData("")))  # blank again
+    assert pane.edits[f"{demod}.data"] == "" and box("data").currentText() == "prbs9 (from U1)"
+    pane.edits = {}
+    assert win.close()
+
+
 def test_closing_with_unsaved_changes_asks(app, tmp_path, monkeypatch):
     from rfsim.viewer import window
 

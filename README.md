@@ -115,7 +115,9 @@ list opens its level by itself.
 **Block parameters.** Click a block to see its parameters on the right. Type a
 new value and the diagram runs again with it; changed blocks turn yellow, and
 the changes also apply to sweeps. Blank values show the default in use, and
-greyed names were not used by the last run. The files stay as they are until
+greyed names were not used by the last run. The scheme and data pattern of `dig_mod` and
+`dig_demod` are picked from lists; left blank, a `dig_demod` shows the value it
+takes from the modulator. The files stay as they are until
 "Save to schematic", which writes the values to the `.schx` beside the JSON and
 to the JSON itself. An open schematic-capture window picks them up.
 

@@ -146,8 +146,10 @@ class Param:
     value: str  # as set in the diagram; "" when unset
     label: str = ""
     unit: str = ""
-    default: str = ""  # the simulator's value when unset
+    default: str = ""  # the value the simulator uses when unset
+    origin: str = "default"  # where that value comes from
     choices: list[str] = field(default_factory=list)
+    optional: bool = False  # a parameter with choices may also be left blank
     numeric: bool = False
     used: bool = True  # False: the last run did not read it
 
@@ -195,12 +197,17 @@ def parameters(graph, ref: str, json_path: str | Path) -> list[Param]:
     el, blk = netlist.element(ref), graph.blocks[ref]
     parent, _, name = ref.rpartition(".")
     info = symbol_props(netlist.subsystems[parent].file if parent in netlist.subsystems else json_path, name)
-    keys = list(el.props) + [k for k in blk.defaults if k not in el.props]
+    keys = list(el.props) + [k for k in (*blk.choices, *blk.defaults) if k not in el.props]
+    keys = list(dict.fromkeys(keys))
     out = []
     for key in keys:
         meta, value = info.get(key, {}), el.props.get(key, "")
         default = _default_text(blk.defaults[key]) if key in blk.defaults else ""
+        copied = "" if value.strip() else str(blk.element.props.get(key, "")).strip()
+        # the simulator's own list wins: the schematic may hold an older symbol without one
+        choices = list(blk.choices.get(key) or meta.get("choices") or [])
         numeric = bool(meta.get("numeric")) if meta else bool(_NUMERIC.match(value.strip() or default))
-        out.append(Param(key, value, meta.get("label", ""), meta.get("unit", ""), default,
-                         list(meta.get("choices") or []), numeric, key in blk.params_read))
+        out.append(Param(key, value, meta.get("label", ""), meta.get("unit", ""), copied or default,
+                         f"from {blk.copied_from}" if copied else "default", choices,
+                         not meta.get("required") and not meta.get("default"), numeric, key in blk.params_read))
     return out

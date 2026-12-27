@@ -52,6 +52,7 @@ rfsim ber examples/qpsk_ber.json --set X1.ebn0=0:1:10   # BER table and curve vs
 rfsim sweep examples/simple_rx.json       # table, CSV and plot of the diagram's .sweep line
 rfsim run examples/receiver.json          # subsystems and S-parameter files
 rfsim run examples/pll_fm.json            # PLL as FM demodulator
+rfsim run examples/line_codes.json        # the same data in every line code
 rfsim run examples/costas_bpsk.json       # BPSK carrier recovery with a Costas loop
 rfsim run examples/agc_am.json            # AGC on a fading AM signal
 pytest
@@ -243,6 +244,7 @@ print(format_ber("X1.ebn0", points))
 | `product_det` | Re{envelope · e^(−j·phase)}; BFO offset shifts pitch | `fc` (BFO), `phase`, `gain` |
 | `fm_det` | Discriminator | `fc`, `deviation` (Hz per output volt), `gain` |
 | `pm_det` | Phase detector | `fc`, `sensitivity`, `gain` |
+| `data_enc` | [Data encoder](#data-encoder): line and block codes (pins `in`, `out`) | `code`, `bit_rate`, `line`, `first_bit`, `high`, `low`, `data`, `data_seed`, `threshold`, `data_delay` |
 | `dig_mod` | Digital modulator with built-in data or an external data input (pins `in`, `out`) | `scheme`, `fc`, `power` (average dBm), `symbol_rate`, `pulse`, `alpha`, `span`, `bt`, `h`, `data`, `data_seed`, `threshold`, `data_delay`, `phase` |
 | `dig_demod` | Measurement receiver (pins `in`, `out`) | `fc` (default: strongest carrier); scheme parameters copied from the `dig_mod` upstream unless set |
 | `channel` | Propagation channel (pins `in`, `out`) | `loss`, `ebn0` + `bit_rate` or `cn0`, `freq_offset`, `phase`, `delay`, `paths`, `fading` (none, rayleigh, rician), `doppler`, `k_factor` |
@@ -274,7 +276,7 @@ default 0.35 and 16, or `rect`), and `2fsk`, `4fsk`, `msk`, `gmsk`, `gfsk`
 samples per symbol is a good choice.
 
 **External data.** With `data` set to `external`, the bits come from the baseband
-voltage at the modulator's `in` pin: a WAV file, a `vsin` (which gives 1010...), or
+voltage at the modulator's `in` pin: a `data_enc`, a WAV file, a `vsin` (which gives 1010...), or
 the recovered data of a `dig_demod`. A voltage above `threshold` (0.5 V) is a 1. Bits
 are read in the middle of each bit period at `symbol_rate` x bits per symbol, first
 bit first, so set `symbol_rate` to the data rate divided by the bits per symbol.
@@ -305,6 +307,39 @@ gets the carrier phase of its delay and, with `fading`, its own fading.
 value and prints and plots BER, with the AWGN theory curve when the swept
 parameter is `ebn0`. The simulated BER matches theory within statistics for
 BPSK, QPSK, 8PSK, 16QAM, 64QAM, OOK and non-coherent 2FSK/4FSK.
+
+## Data encoder
+
+`data_enc` turns data bits into a baseband line signal. The data are a built-in
+pattern or come from its `in` pin, with the same `data`, `threshold` and `data_delay`
+settings as `dig_mod`. `bit_rate` (default 1200) counts data bits. The pulse rate on the
+line follows from the code; the report and the viewer's parameter pane show it.
+
+| `code` | Rule | Pulses per data bit |
+|---|---|---|
+| `nrz-l` (default) | 1 is high, 0 is low | 1 |
+| `nrz-i` | 1 changes the level, 0 keeps it; low before the first bit | 1 |
+| `manchester` | IEEE 802.3: 1 is low then high, 0 is high then low | 2 |
+| `diff-manchester` | IEEE 802.5: always a change in mid-bit, and one at the start of a 0 only | 2 |
+| `bipolar` | AMI: 0 is 0 V, 1 is a + or - pulse in turn, + first | 1 |
+| `4b5b` | 4 bits to 5 (FDDI, 100BASE-X data symbols) | 1.25 |
+| `8b10b` | 8 bits to 10 with running disparity (IEEE 802.3 D characters), negative at the start | 1.25 |
+
+- **Levels:** `high` and `low` are volts, 1 and -1 by default. Bipolar sends +`high`, 0
+  and -`high`. Swap `high` and `low` for the opposite polarity, such as Manchester after
+  G. E. Thomas.
+- **Block codes:** `line` is the line code for the code bits. Blank means `nrz-i` for 4B/5B
+  and `nrz-l` for 8B/10B. `first_bit` says whether the first data bit is the `msb` or
+  `lsb` of its group. Blank means `msb` for 4B/5B and `lsb` for 8B/10B.
+- **Delay:** external data leave one bit later, or one 4- or 8-bit group later for a block
+  code. The output is 0 V until then.
+- **Into a modulator:** set the `dig_mod`'s `data` to `external` and its `symbol_rate` to
+  the pulse rate divided by its bits per symbol: 4800 bit/s in 4B/5B makes 6000 pulses/s,
+  so QPSK needs 3000. The BER of a `dig_demod` then counts code bits. Bipolar has three
+  levels and a `dig_mod` reads two, so the run warns about that pair.
+
+`examples/line_codes.json` shows the same data in all seven codes and
+`examples/encoded_link.json` sends 4B/5B data over a QPSK link.
 
 ## PLL and AGC loops
 
@@ -437,7 +472,9 @@ as usual.
   extra loop poles. Loops cannot be drawn from separate blocks.
 - Detectors are ideal (no diode curve or limiter model).
 - `dig_demod` synchronises ideally from the known data. A `pll` can recover the
-  carrier, but there is no blind timing recovery, no coding or framing.
+  carrier, but there is no blind timing recovery, no error correction or framing.
+- `data_enc` has no decoder to go with it, and sends data only: no idle, start or K
+  (comma) symbols of 4B/5B and 8B/10B, and no zero substitution (HDB3, B8ZS).
 - Channel delays are rounded to whole samples, and a frequency offset is not
   applied in direct passband mode.
 - The viewer lays the diagram out itself, because the JSON has no symbol

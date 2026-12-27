@@ -113,8 +113,9 @@ def build(netlist: Netlist, settings: Settings) -> Graph:
         blk = blocks[el.refdes]
         for pin in el.pins:
             role = blk.pin_role(pin.name)
+            unused = blk.canonical(pin.name) in blk.unused_inputs()
             if pin.net == netlist.ground:
-                if role in (IN, LO, OUT):
+                if role in (IN, LO, OUT) and not unused:
                     warnings.append(f"{el.refdes}.{pin.name} is tied to ground")
                 continue
             if role == OUT:
@@ -124,13 +125,16 @@ def build(netlist: Netlist, settings: Settings) -> Graph:
                 driver[pin.net] = (el.refdes, pin.name)
             elif role in (IN, LO):
                 loads.setdefault(pin.net, []).append((el.refdes, pin.name))
-    for net, users in loads.items():
-        if net not in driver:
+    # users that need the signal; an input that is not in use may be open, or fed from further on
+    needs = {net: [(r, p) for r, p in users if blocks[r].canonical(p) not in blocks[r].unused_inputs()]
+             for net, users in loads.items()}
+    for net, users in needs.items():
+        if users and net not in driver:
             warnings.append(f"net {net} has no driver (used by {', '.join(r for r, _ in users)})")
 
     # Kahn topological sort on block dependencies
     deps = {ref: set() for ref in blocks}
-    for net, users in loads.items():
+    for net, users in needs.items():
         if net in driver:
             for ref, _ in users:
                 deps[ref].add(driver[net][0])

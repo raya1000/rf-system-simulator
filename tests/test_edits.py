@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 import rfsim
+from rfsim.digital import DATA_PATTERNS, EXTERNAL, SCHEMES
 from rfsim.edits import load_edited, parameters, save_edits, spell_mega
 from rfsim.engine import run_netlist
 from rfsim.hierarchy import join_params, split_params
@@ -100,3 +101,42 @@ def test_parameter_table_uses_symbol_labels_and_marks_unused(tmp_path):
     assert "number" in amp["gain"].problem("loud") and not amp["gain"].problem("1.5k") and not amp["gain"].problem("")
     flt = {p.key: p for p in parameters(res.graph, "X1", path)}
     assert flt["type"].choices == ["Butterworth", "Bessel"]
+
+
+def test_digital_blocks_list_schemes_and_data_patterns(tmp_path):
+    path = tmp_path / "link.json"
+    shutil.copy(EXAMPLES / "qpsk_link.json", path)
+    circuit = json.loads(path.read_text())
+    demod = next(e["refdes"] for e in circuit["elements"] if e["type"] == "dig_demod")
+
+    def rows(ref, edits=None):
+        return {p.key: p for p in parameters(run(path, edits).graph, ref, path)}
+
+    mod = rows("U1")
+    assert mod["scheme"].choices == list(SCHEMES) and mod["scheme"].value == "qpsk"
+    assert mod["data"].choices == [*DATA_PATTERNS, EXTERNAL]
+    assert not mod["threshold"].used and not mod["data_delay"].used  # only for external data
+    assert (mod["data"].value, mod["data"].default, mod["data"].origin) == ("", "prbs15", "default")
+    rx = rows(demod, {"U1.scheme": "16qam", "U1.data": "prbs9"})  # blank: follows the modulator
+    assert (rx["scheme"].value, rx["scheme"].default, rx["scheme"].origin) == ("", "16qam", "from U1")
+    assert rx["data"].default == "prbs9" and rx["data"].choices == list(DATA_PATTERNS) and rx["data"].optional
+
+    # an older symbol copy without choices does not hide the list
+    schematic(path.with_suffix(".schx"), circuit, {
+        "dig_mod": {"props": [{"key": "scheme", "label": "Modulation scheme", "default": "qpsk", "required": True}]}})
+    scheme = rows("U1")["scheme"]
+    assert scheme.label == "Modulation scheme" and scheme.choices == list(SCHEMES) and not scheme.optional
+
+
+@pytest.mark.parametrize("data", DATA_PATTERNS)
+def test_every_listed_data_pattern_is_received_without_errors(data):
+    res = run(EXAMPLES / "qpsk_link.json", {"U1.data": data})
+    (m,) = [b.measurement for b in res.graph.blocks.values() if getattr(b, "measurement", None)]
+    assert m.ok and m.errors == 0
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+def test_every_listed_scheme_runs(scheme):
+    res = run(EXAMPLES / "qpsk_link.json", {"U1.scheme": scheme, "U1.pulse": ""})
+    (m,) = [b.measurement for b in res.graph.blocks.values() if getattr(b, "measurement", None)]
+    assert m.ok and m.scheme == scheme

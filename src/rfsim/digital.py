@@ -21,6 +21,8 @@ from scipy.special import erfc
 
 # ITU-T O.150 style generators: x^a + x^b + 1
 PRBS_TAPS = {7: (7, 6), 9: (9, 5), 11: (11, 9), 15: (15, 14), 20: (20, 3), 23: (23, 18), 31: (31, 28)}
+DATA_PATTERNS = (*(f"prbs{k}" for k in PRBS_TAPS), "random")
+EXTERNAL = "external"  # data taken from the modulator's input pin instead of a built-in pattern
 _BIT_CACHE: dict[tuple[str, int], np.ndarray] = {}
 
 
@@ -189,7 +191,7 @@ class Shaping:
         self.pulse = self.pulse.lower()
         ok = ("rrc", "rect") if self.sch.kind == "linear" else ("rect", "gauss")
         if self.pulse not in ok:
-            raise ValueError(f"{self.sch.name}: pulse must be one of {', '.join(ok)}")
+            raise ValueError(f"{self.sch.name}: pulse must be one of {', '.join(ok)}, or blank for the usual one")
         self.half = 0.5 if self.pulse == "rect" else self.span / 2  # pulse half-width, symbols
         if self.pulse == "gauss":
             self._qtab = _gauss_q_table(self.bt, self.half)
@@ -268,6 +270,56 @@ def symbol_source(sch: Scheme, data: str, seed: int):
     return symbols, labels
 
 
+class BitSampler:
+    """Reads bits from a data waveform, once in the middle of each bit period.
+
+    Bit n lasts from ``delay + n / rate`` to ``delay + (n + 1) / rate`` and is 1 when the
+    waveform is above ``threshold``. Feed it consecutive pieces of the waveform.
+    """
+
+    def __init__(self, fs: float, rate: float, delay: float = 0.0, threshold: float = 0.5):
+        self.fs, self.rate, self.delay, self.threshold = fs, rate, delay, threshold
+        self._bits = np.zeros(0, dtype=np.uint8)
+        self._last = None  # level of the last sample, to see a change between pieces
+        self._edges = 0
+        self._edge_sum = 0j  # unit vectors at the changes' positions within a bit period
+
+    def feed(self, first: int, x: np.ndarray) -> None:
+        """Take in ``x``, whose first value is sample number ``first``."""
+        high = np.asarray(x) > self.threshold
+        if not len(high):
+            return
+        end = first + len(high)
+        n = np.arange(len(self._bits), int(max(0.0, (end / self.fs - self.delay) * self.rate)) + 2)
+        at = np.floor((self.delay + (n + 0.5) / self.rate) * self.fs + 1e-6).astype(np.int64)
+        at = at[at < end]
+        self._bits = np.concatenate([self._bits, high[at - first].astype(np.uint8)])
+        before = high[0] if self._last is None else self._last
+        changed = first + np.flatnonzero(high != np.concatenate([[before], high[:-1]]))
+        self._last = high[-1]
+        self._edges += len(changed)
+        self._edge_sum += np.sum(np.exp(2j * np.pi * (changed / self.fs - self.delay) * self.rate))
+
+    def bits(self, n: int) -> np.ndarray:
+        """The first ``n`` bits; those not received yet are 0."""
+        b = self._bits[:n]
+        return b if len(b) == n else np.concatenate([b, np.zeros(n - len(b), dtype=np.uint8)])
+
+    def problem(self) -> str:
+        """Why the bits may have been misread, judged from where the waveform changes, or ""."""
+        if self._edges < 8:
+            return "" if self._edges else f"the data input never crosses {self.threshold:g} V, so every bit is the same"
+        mean = self._edge_sum / self._edges
+        if abs(mean) < 0.3:
+            return (f"the data input does not change in step with the {self.rate:g} bit/s read from it "
+                    "(symbol_rate x bits per symbol); check the data rate")
+        late = np.angle(mean) / (2 * np.pi)
+        if abs(late) > 0.3:
+            return (f"the data input changes near the middle of the bits, where it is read; "
+                    f"set data_delay to about {self.delay + (late % 1) / self.rate:.3g} s")
+        return ""
+
+
 # ---------------------------------------------------------------- receiver
 
 @dataclass
@@ -327,11 +379,13 @@ def _om_timing(x: np.ndarray, n0: int, n1: int, sps_: float) -> float:
     return (-np.angle(line) / (2 * np.pi) * sps_) % sps_
 
 
-def _find_delay(y: np.ndarray, ref: np.ndarray, k_first: int, dmax: int, block: int = 64) -> int:
+def _find_delay(y: np.ndarray, ref: np.ndarray, k_first: int, dmax: int, block: int = 64,
+                signed: bool = False) -> int:
     """Symbol delay d maximising the block-wise non-coherent correlation of y_k with ref_{k-d}.
 
     ``ref`` holds reference symbols 0..k_first+len(y)-1. Non-coherent summing over
-    blocks tolerates a residual frequency offset. Among PRBS repeats the smallest
+    blocks tolerates a residual frequency offset. ``signed`` is for real values of known sign
+    (FSK deviations), so inverted data do not count as a match. Among PRBS repeats the smallest
     delay within 5 % of the best is taken."""
     K = len(y)
     b = np.zeros(K + dmax, dtype=complex)  # b[m] = ref[k_first - dmax + m]
@@ -341,7 +395,7 @@ def _find_delay(y: np.ndarray, ref: np.ndarray, k_first: int, dmax: int, block: 
     metric = np.zeros(dmax + 1)
     for s in range(0, K - block + 1, block):
         z = sps.correlate(b[s:s + block + dmax], y[s:s + block], mode="valid", method="fft")
-        metric += np.abs(z)  # z[L] pairs y with ref delayed by d = dmax - L
+        metric += z.real if signed else np.abs(z)  # z[L] pairs y with ref delayed by d = dmax - L
     metric = metric[::-1]
     return int(np.flatnonzero(metric >= 0.95 * metric.max())[0])
 
@@ -436,10 +490,13 @@ def receive(z: np.ndarray, fs: float, rs: float, sh: Shaping, ref_labels, start:
     else:
         nu = 0.0
         y = y.real.astype(complex)
-    d = _find_delay(y, a_all, k_first, dmax)
+    d = _find_delay(y, a_all, k_first, dmax, signed=sch.kind == "fsk")
     j = ks - d
     ok = j >= 0
     a = np.where(ok, a_all[np.clip(j, 0, None)], 0)
+    if np.all(a[ok] == a[ok][0]) and (sch.kind == "fsk" or a[ok][0] == 0):  # external data may do this
+        meas.ok, meas.note = False, "the data never change, so there is no modulation to measure"
+        return meas, data_out
 
     if sch.kind == "linear":
         use = ok & (np.abs(a) > 0)

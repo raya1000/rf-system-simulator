@@ -60,6 +60,7 @@ class Block:
     ports: dict[str, str] = {}
     aliases: dict[str, str] = {}  # other pin spellings schematic-capture may export -> canonical name
     defaults: dict[str, float | str] = {}
+    choices: dict[str, tuple[str, ...]] = {}  # the only values a parameter accepts, for drop-down menus
     aux_ports: tuple[str, ...] = ()  # outputs beside the signal path, such as a control voltage
     regenerates = False  # the output is a new signal; the RF budget starts afresh from it
     passive = False  # True: the budget takes the measured loss as noise figure
@@ -69,6 +70,7 @@ class Block:
         self.refdes = element.refdes
         self.settings = settings
         self.warnings: list[str] = []
+        self.copied_from = ""  # block that parameters left blank were copied from
         self.params_read: set[str] = set()  # lets a sweep report a misspelt parameter
         self.t0 = 0.0  # start time of the current frame
         self.n = settings.n  # samples in the current frame
@@ -113,6 +115,10 @@ class Block:
         msg = f"{self.refdes}: {msg}"
         if msg not in self.warnings:
             self.warnings.append(msg)
+
+    def unused_inputs(self) -> tuple[str, ...]:
+        """Input pins this block ignores with its present parameters. They may be left open."""
+        return ()
 
     # -- simulation -------------------------------------------------------
     def process(self, inputs: dict[str, Signal]) -> dict[str, Signal]:

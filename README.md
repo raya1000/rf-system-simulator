@@ -115,7 +115,9 @@ list opens its level by itself.
 **Block parameters.** Click a block to see its parameters on the right. Type a
 new value and the diagram runs again with it; changed blocks turn yellow, and
 the changes also apply to sweeps. Blank values show the default in use, and
-greyed names were not used by the last run. The files stay as they are until
+greyed names were not used by the last run. The scheme and data pattern of `dig_mod` and
+`dig_demod` are picked from lists; left blank, a `dig_demod` shows the value it
+takes from the modulator. The files stay as they are until
 "Save to schematic", which writes the values to the `.schx` beside the JSON and
 to the JSON itself. An open schematic-capture window picks them up.
 
@@ -241,7 +243,7 @@ print(format_ber("X1.ebn0", points))
 | `product_det` | Re{envelope · e^(−j·phase)}; BFO offset shifts pitch | `fc` (BFO), `phase`, `gain` |
 | `fm_det` | Discriminator | `fc`, `deviation` (Hz per output volt), `gain` |
 | `pm_det` | Phase detector | `fc`, `sensitivity`, `gain` |
-| `dig_mod` | Digital modulator with built-in data (pin `out`) | `scheme`, `fc`, `power` (average dBm), `symbol_rate`, `pulse`, `alpha`, `span`, `bt`, `h`, `data`, `data_seed`, `phase` |
+| `dig_mod` | Digital modulator with built-in data or an external data input (pins `in`, `out`) | `scheme`, `fc`, `power` (average dBm), `symbol_rate`, `pulse`, `alpha`, `span`, `bt`, `h`, `data`, `data_seed`, `threshold`, `data_delay`, `phase` |
 | `dig_demod` | Measurement receiver (pins `in`, `out`) | `fc` (default: strongest carrier); scheme parameters copied from the `dig_mod` upstream unless set |
 | `channel` | Propagation channel (pins `in`, `out`) | `loss`, `ebn0` + `bit_rate` or `cn0`, `freq_offset`, `phase`, `delay`, `paths`, `fading` (none, rayleigh, rician), `doppler`, `k_factor` |
 | `pll` | Second-order PLL (pins `in`, `out` = VCO, `ctrl` = tuning voltage) | `fc`, `bw`, `damping`, `detector` (pfd, mixer, bpsk, qpsk), `n`, `r`, `power`, `phase`, `kvco`, `range`, `pn`, `pn_offset` |
@@ -268,8 +270,20 @@ default 0.35 and 16, or `rect`), and `2fsk`, `4fsk`, `msk`, `gmsk`, `gfsk`
 `bt`). Defaults: `h` = 1 for 2FSK/4FSK, 0.5 for MSK, GMSK (`bt` 0.3) and GFSK
 (`bt` 0.5). The outer tone of an FSK signal sits at h · Rs / 2 (x 3 for 4FSK).
 `data` is `prbs7`, `prbs9`, `prbs11`, `prbs15` (default), `prbs20`, `prbs23`,
-`prbs31` or `random`. Any ratio of `fs` to `symbol_rate` works; 8 or more
+`prbs31`, `random` or `external`. Any ratio of `fs` to `symbol_rate` works; 8 or more
 samples per symbol is a good choice.
+
+**External data.** With `data` set to `external`, the bits come from the baseband
+voltage at the modulator's `in` pin: a WAV file, a `vsin` (which gives 1010...), or
+the recovered data of a `dig_demod`. A voltage above `threshold` (0.5 V) is a 1. Bits
+are read in the middle of each bit period at `symbol_rate` x bits per symbol, first
+bit first, so set `symbol_rate` to the data rate divided by the bits per symbol.
+Bit 0 starts at `data_delay` seconds. A symbol goes out once all its bits are in, one
+symbol later than with built-in data. The run warns when the data change in the middle of
+the bits (with the `data_delay` that fixes it) or do not keep step with the bit rate.
+A `dig_demod` after the modulator compares with the bits the modulator read, so its
+BER covers that link only. With any other `data` the pin is ignored and may stay open.
+`examples/repeater.json` sends received QPSK data on as GMSK.
 
 `dig_demod` behaves like a vector signal analyser with ideal, data-aided
 synchronisation: it regenerates the known data, finds timing (Oerder-Meyr),
@@ -423,8 +437,7 @@ as usual.
   extra loop poles. Loops cannot be drawn from separate blocks.
 - Detectors are ideal (no diode curve or limiter model).
 - `dig_demod` synchronises ideally from the known data. A `pll` can recover the
-  carrier, but there is no blind timing recovery, no coding or framing, and `dig_mod` has
-  no external data input yet.
+  carrier, but there is no blind timing recovery, no coding or framing.
 - Channel delays are rounded to whole samples, and a frequency offset is not
   applied in direct passband mode.
 - The viewer lays the diagram out itself, because the JSON has no symbol

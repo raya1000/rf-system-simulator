@@ -8,8 +8,8 @@ from .engine import Result, run_netlist
 from .netlist import Netlist, load
 
 __all__ = ["run", "run_netlist", "load", "Netlist", "Result"]
-__version__ = "0.2.3"
-__date__ = "2026-12-26"
+__version__ = "0.2.5"
+__date__ = "2026-12-27"
 
 
 def run(path: str | Path, **settings) -> Result:

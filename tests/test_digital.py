@@ -137,3 +137,116 @@ def test_ber_sweep_helpers():
     scheme, pts = ber_curve("examples/qpsk_ber.json", "X1.ebn0", [2, 6], tstop=10)
     assert scheme == "qpsk" and [p.value for p in pts] == [2, 6]
     assert pts[0].ber > pts[1].ber and pts[0].theory == pytest.approx(float(dg.ber_theory("qpsk", 2)))
+
+
+# ---------------------------------------------------------------- external data
+
+def repeater(first, second, rs1=1200, frame=0, tstop=1, demod=None, **mod):
+    """A demodulator's recovered data drive a second modulator."""
+    return run_netlist(netlist(
+        element("U1", "dig_mod", [("out", "TX")], scheme=first, fc="10M", symbol_rate=rs1, data="prbs11"),
+        element("U2", "dig_demod", [("in", "TX"), ("out", "DATA")]),
+        element("U3", "dig_mod", [("out", "TX2"), ("in", "DATA")],
+                **{"scheme": second, "fc": "20M", "symbol_rate": 1200, "data": "external", **mod}),
+        element("U4", "dig_demod", [("in", "TX2"), ("out", "OUT")], **(demod or {})),
+        directives=f".sim fs=19.2k tstop={tstop} noise=0"), frame=frame)
+
+
+def square(scheme, rate, frame=0, data="external", **mod):
+    """1010... at ``rate`` bit/s from a sine wave that starts at zero."""
+    return run_netlist(netlist(
+        element("V1", "vsin", [("+", "D"), ("-", "0")], freq=rate / 2, amplitude=1, phase=-90),
+        element("U3", "dig_mod", [("out", "TX"), ("in", "D")], scheme=scheme, fc="20M", symbol_rate=1200, data=data,
+                **mod),
+        element("U4", "dig_demod", [("in", "TX"), ("out", "OUT")]),
+        directives=".sim fs=19.2k tstop=1 noise=0"), frame=frame)
+
+
+def test_bit_sampler_reads_mid_bit_in_any_pieces():
+    bits = dg.data_bits("prbs9", 300)
+    fs, rate, delay = 10e3, 1234.5, 3.3e-3
+    n = np.floor((np.arange(2500) / fs - delay) * rate).astype(int)
+    wave = np.where((n >= 0) & (n < 300), bits[np.clip(n, 0, 299)], 0) * 2.0
+    whole, pieces = dg.BitSampler(fs, rate, delay), dg.BitSampler(fs, rate, delay)
+    whole.feed(0, wave)
+    for k in range(0, len(wave), 7):
+        pieces.feed(k, wave[k:k + 7])
+    assert np.array_equal(whole.bits(300), bits) and np.array_equal(pieces.bits(300), bits)
+    assert not whole.problem() and not pieces.problem()
+    assert whole.bits(5000)[2500:].sum() == 0  # not received yet
+
+
+def test_external_bits_are_the_ones_sent():
+    res = square("qpsk", 2400)
+    mod = res.graph.blocks["U3"]
+    assert np.array_equal(mod.labels(dg.scheme("qpsk"), 9), [0b10] * 10)
+    res = square("bpsk", 1200)
+    # RRC-shaped 1010...: two lines at +-half the symbol rate and no carrier
+    x = res.nets["TX"].comps[20e6][19200 // 4: 3 * 19200 // 4]
+    spec = np.abs(np.fft.fft(x))
+    f = np.fft.fftfreq(len(x), 1 / 19200)
+    assert sorted(f[np.argsort(spec)[-2:]]) == [-600, 600]
+
+
+@pytest.mark.parametrize("scheme", LINEAR + FSK)
+def test_external_data_with_every_scheme(scheme):
+    res = repeater(scheme, scheme)
+    assert res.measurements["U2"].errors == 0
+    m = res.measurements["U4"]  # compared with the bits U3 read
+    assert m.ok and m.scheme == scheme and m.errors == 0 and m.bits > 1000
+
+
+def test_external_data_differ_from_the_built_in_pattern():
+    m = repeater("qpsk", "qpsk", demod={"data": "prbs15"}).measurements["U4"]
+    assert m.ber > 0.3
+
+
+@pytest.mark.parametrize("scheme", ["qpsk", "gmsk"])
+def test_external_data_in_frames(scheme):
+    a, b = square(scheme, 1200), square(scheme, 1200, frame=777)
+    assert np.allclose(a.nets["TX"].comps[20e6], b.nets["TX"].comps[20e6], atol=1e-6)
+    assert a.measurements["U4"].errors == b.measurements["U4"].errors == 0
+
+
+def test_warns_when_external_data_are_out_of_step():
+    late = [w for w in repeater("bpsk", "bpsk").warnings if "data_delay" in w]  # half a bit late
+    assert late and float(late[0].split()[-2]) == pytest.approx(0.5 / 1200, abs=1.1 / 19200)
+    assert not repeater("bpsk", "bpsk", data_delay="417u").warnings
+    assert any("1200 bit/s" in w for w in repeater("qpsk", "bpsk").warnings)  # 2400 bit/s in
+    assert any("never crosses 3 V" in w for w in square("bpsk", 1200, threshold=3).warnings)
+    with pytest.raises(ValueError, match="data_delay"):
+        square("bpsk", 1200, data_delay=-1)
+
+
+def test_inverted_fsk_data_are_not_taken_for_a_match():
+    m = square("gmsk", 1200).measurements["U4"]
+    assert m.errors == 0 and m.deviation_hz > 0
+
+
+@pytest.mark.parametrize("pins", [[("out", "TX")], [("out", "TX"), ("in", "N1")], [("out", "TX"), ("in", "0")]])
+@pytest.mark.parametrize("scheme", ["bpsk", "ook", "gmsk"])
+def test_open_data_input_matters_only_for_external_data(pins, scheme):
+    def go(data):
+        return run_netlist(netlist(element("U1", "dig_mod", pins, scheme=scheme, symbol_rate=1200, data=data),
+                                   element("U2", "dig_demod", [("in", "TX"), ("out", "OUT")]),
+                                   directives=".sim fs=9.6k tstop=1 noise=0"))
+    res = go("")
+    assert not res.warnings and res.measurements["U2"].errors == 0
+    assert any("every bit is 0" in w for w in go("external").warnings)
+
+
+def test_unused_data_input_does_not_make_a_loop():
+    def go(data):
+        return run_netlist(netlist(
+            element("U1", "dig_mod", [("out", "TX"), ("in", "DATA")], symbol_rate=1200, data=data),
+            element("U2", "dig_demod", [("in", "TX"), ("out", "DATA")]),
+            directives=".sim fs=9.6k tstop=1 noise=0"))
+    assert go("prbs9").measurements["U2"].errors == 0
+    with pytest.raises(ValueError, match="feedback loop"):
+        go("external")
+
+
+def test_repeater_example():
+    res = run("examples/repeater.json")
+    assert not res.warnings
+    assert 0 < res.measurements["U2"].errors < 30 and res.measurements["U4"].errors == 0

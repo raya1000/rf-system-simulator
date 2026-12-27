@@ -25,7 +25,7 @@ class _DefaultHint(QStyledItemDelegate):
         super().initStyleOption(option, index)
         hint = index.data(Qt.UserRole)
         if hint and not index.data(Qt.DisplayRole):
-            option.text = f"{hint} (default)"
+            option.text = hint
             option.features |= QStyleOptionViewItem.ViewItemFeature.HasDisplay
             option.palette.setColor(QPalette.Text, GREY)
 
@@ -119,20 +119,25 @@ class ParamPane(QWidget):
         name.setToolTip("\n".join(tip))
         self.table.setItem(r, 0, name)
         text = self.edits.get(f"{self.ref}.{p.key}", p.value)
+        hint = f"{p.default} ({p.origin})" if p.default else ""  # what a blank value means
         self.table.removeCellWidget(r, 1)
         item = QTableWidgetItem("" if p.choices else text)
         item.setToolTip("\n".join(tip))
         if self._fixed:
             item.setFlags(Qt.ItemIsEnabled)
         if not text and p.default:
-            item.setData(Qt.UserRole, p.default)
-            item.setToolTip(f"not set: uses {p.default}")
+            item.setData(Qt.UserRole, hint)
+            item.setToolTip(f"not set: uses {hint}")
         self.table.setItem(r, 1, item)
         if p.choices:
             cb = _Choice()
-            cb.addItems(([""] if text == "" else []) + p.choices + ([text] if text and text not in p.choices else []))
-            cb.setCurrentText(text)
-            cb.currentTextChanged.connect(lambda t, r=r: self.set_value(self._rows[r].key, t))
+            if text == "" or p.optional:
+                cb.addItem(hint, "")
+            for value in p.choices + ([text] if text and text not in p.choices else []):
+                cb.addItem(value, value)
+            cb.setCurrentIndex(cb.findData(text))
+            cb.setToolTip("\n".join(tip))
+            cb.currentIndexChanged.connect(lambda i, r=r, cb=cb: self.set_value(self._rows[r].key, cb.itemData(i)))
             self.table.setCellWidget(r, 1, cb)
         if f"{self.ref}.{p.key}" in self.edits:
             name.setBackground(EDITED)
